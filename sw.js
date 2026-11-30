@@ -31,6 +31,7 @@ const ASSETS = [
   "assets/data/markets.js" + V,
   "assets/data/services.js" + V,
   "assets/data/prices-caiso.js" + V,
+  "assets/data/prices-ercot.js" + V,
   "assets/data/prices-de.js" + V,
   "assets/data/prices-sa.js" + V,
   "assets/img/profile.jpg" + V,

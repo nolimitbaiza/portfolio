@@ -551,7 +551,8 @@ def run(pw, label, browser_type, **ctx):
               cs.evaluate("document.querySelector('.cs-figure-media video').paused") and cs.url == before
               and cs.get_attribute(".cs-figure-media .clip-toggle", "aria-label") == "Play the animation")
         cs.evaluate("scrollTo(0, 0)")
-    check("Case study: both results tables", cs.locator("table[aria-labelledby^='t-'] tbody tr").count() == 6)
+    rows = cs.evaluate("['t-year', 't-life'].map((id) => document.querySelectorAll(`table[aria-labelledby='${id}'] tbody tr`).length)")
+    check("Case study: both results tables, one row per real market", rows[0] >= 3 and rows[0] == rows[1], str(rows))
     guide = cs.evaluate("""() => {
         const links = [...document.querySelectorAll('#guide .cs-toc a')].map((a) => a.getAttribute('href'));
         return { links: links.length, broken: links.filter((h) => !document.querySelector(h)),
