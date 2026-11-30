@@ -120,22 +120,26 @@
             <thead><tr><th scope="col">Market</th><th scope="col">Cycles, priced</th><th scope="col">Cycles, ignored</th><th scope="col">After wear, priced</th><th scope="col">After wear, ignored</th></tr></thead>
             <tbody>
               <tr><th scope="row">California</th><td>268</td><td>285</td><td>$0.871M</td><td>$0.874M</td></tr>
+              <tr><th scope="row">Texas</th><td>263</td><td>333</td><td>$1.130M</td><td>$1.151M</td></tr>
               <tr><th scope="row">Germany</th><td>379</td><td>408</td><td>€2.542M</td><td>€2.547M</td></tr>
               <tr><th scope="row">South Australia</th><td>418</td><td>482</td><td>A$8.175M</td><td>A$8.201M</td></tr>
             </tbody>
           </table>
         </div>
-        <p>Pricing wear cut cycles by <strong>6 to 13%</strong>, and the money barely moved: the agent that ignored
-          wear came out ahead by 0.2 to 0.3%. That's within the noise of the model's other assumptions, such as the
-          small penalty for starting a new charge or discharge run and how energy left in the battery at the end
-          is valued. With cells this cheap, the trades a wear price removes are the marginal ones: they only just
-          cover their own wear.</p>
+        <p>Pricing wear cut cycles by <strong>6 to 21%</strong>, and in three of the four markets the money barely
+          moved: the agent that ignored wear came out ahead by 0.2 to 0.3%. That's within the noise of the model's
+          other assumptions, such as the small penalty for starting a new charge or discharge run and how energy
+          left in the battery at the end is valued. With cells this cheap, the trades a wear price removes are the
+          marginal ones: they only just cover their own wear.</p>
+        <p>Texas is the exception. There the agent that ignored wear earned <strong>1.9% more</strong>, about
+          $21,000, but ran 70 more full cycles to do it, 27% more than the agent that priced wear. Whether that's
+          worth it depends on what those cycles cost under the battery's warranty, which is the next point.</p>
 
         <h2>So why price wear at all?</h2>
         <ul class="cs-list">
           <li><strong>Warranties count cycles.</strong> Grid batteries are typically warrantied for about 365 full
-            cycles a year. Pricing wear keeps the agent closer to that budget: in South Australia it saves 64 cycles
-            a year, about two months of the allowance.</li>
+            cycles a year. Pricing wear keeps the agent closer to that budget: in Texas it saves 70 cycles a year, and
+            in South Australia 64, about two months of the allowance.</li>
           <li><strong>It's a dial, not a constant.</strong> If cells cost more, or the warranty is tighter, the wear
             price goes up and the agent gets pickier on its own. The demo has a slider for it.</li>
           <li><strong>Honest reporting.</strong> The first table is the real lesson: always quote results after wear.
@@ -149,8 +153,8 @@
           even more.</p>
         <div class="post-end">
           <p class="cs-fine">Numbers come from AI Grid Trader's engine with the demo's default battery for each market
-            (100 MWh, 25 MW, 88% round trip), a ±20% forecast error unless stated, and 2025 prices. In California and
-            Germany a fifth of the power is held back for grid services. To reproduce them, run
+            (100 MWh, 25 MW, 88% round trip), a ±20% forecast error unless stated, and 2025 prices. In California,
+            Texas and Germany a fifth of the power is held back for grid services. To reproduce them, run
             <code>node tools/writing_numbers.js</code> in the <a href="https://github.com/nolimitbaiza/ai-grid-trader" target="_blank" rel="noopener">project repository<span class="sr-only"> (opens in a new tab)</span></a>.</p>
         </div>
       </div>
