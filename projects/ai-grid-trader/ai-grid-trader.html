@@ -137,8 +137,9 @@
         </div>
         <div class="seg" role="group" aria-label="What the agent can see">
           <span class="seg-label">Agent sees</span>
-          <button type="button" data-mode="forecast" title="Realistic: plans on a forecast and re-plans every hour">Forecast</button>
-          <button type="button" data-mode="hindsight" title="Theoretical upper bound: knows future prices exactly (H)">Perfect hindsight</button>
+          <button type="button" data-mode="model" title="Realistic: plans on a trained model's price forecast and re-plans every hour"><span class="seg-long">Trained forecast</span><span class="seg-short">Trained</span></button>
+          <button type="button" data-mode="forecast" title="What-if: plans on the actual prices with the forecast error you set">Simulated</button>
+          <button type="button" data-mode="hindsight" title="Theoretical upper bound: knows future prices exactly (H)"><span class="seg-long">Perfect hindsight</span><span class="seg-short">Hindsight</span></button>
         </div>
       </div>
       <div id="chart-main" class="chart" role="img" aria-label="Electricity price over 48 hours with the battery's charge level and the AI's buy and sell decisions"></div>

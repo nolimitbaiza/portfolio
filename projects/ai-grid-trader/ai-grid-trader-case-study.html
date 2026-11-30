@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Grid Trader case study · Baizak Isaev</title>
-  <meta name="description" content="How AI Grid Trader decides when a grid battery should trade: a Markov decision process solved with dynamic programming, battery wear as a cost, hourly re-planning on a forecast, and results on a full year of real 2025 prices.">
+  <meta name="description" content="How AI Grid Trader decides when a grid battery should trade: a Markov decision process solved with dynamic programming, battery wear as a cost, hourly re-planning on a price forecast trained on past prices, and results on a full year of real 2025 prices.">
   <meta name="author" content="Baizak Isaev">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Baizak Isaev">
@@ -14,7 +14,7 @@
   <meta property="og:image" content="https://baizakisaev.com/assets/og-case-study.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="AI Grid Trader case study: teaching a grid battery when not to trade. €2.54M on a year of German prices, 93–95% of the hindsight maximum, while a rule-based bot lost €0.55M.">
+  <meta property="og:image:alt" content="AI Grid Trader case study: teaching a grid battery when not to trade. €2.45M on a year of German prices, 91% of the hindsight maximum on a trained forecast, while a rule-based bot lost €0.55M.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://baizakisaev.com/ai-grid-trader-case-study">
   <link rel="manifest" href="manifest.webmanifest">
@@ -91,8 +91,9 @@
         <h1 id="cs-title" data-enter style="--i:1">AI Grid Trader: teaching a battery <span class="hl">when not to trade</span>.</h1>
         <p class="hero-lede" data-enter style="--i:2">
           An AI agent that trades a 100 MWh grid battery on a full year of real wholesale electricity
-          prices in California, Texas, Germany and South Australia. It only sees a forecast, it pays for its
-          own battery wear, and it is scored against both a simple trading rule and the theoretical best.
+          prices in California, Texas, Germany and South Australia. It plans on a price forecast from a model
+          trained only on earlier prices, it pays for its own battery wear, and it is scored against both a
+          simple trading rule and the theoretical best.
         </p>
         <div class="hero-ctas" data-enter style="--i:3">
           <a class="btn-v2 btn-v2--primary" href="ai-grid-trader">
@@ -114,16 +115,19 @@
           <div><dt>What</dt><dd>An AI agent that decides every 15 minutes whether a 100 MWh grid battery should buy,
             sell or hold, tested on a full year of real 2025 prices in California, Texas, Germany and South Australia.</dd></div>
           <div><dt>How</dt><dd>A Markov decision process solved exactly with dynamic programming. It re-plans every hour
-            on an imperfect forecast and charges itself for battery wear.</dd></div>
-          <div><dt>Result</dt><dd><strong>93–95%</strong> of the perfect-hindsight maximum in all four markets. In
-            Germany it earned <strong>€2.54M</strong> in a year, where a rule-based bot lost €0.55M.</dd></div>
-          <div><dt>My role</dt><dd>Built alone, end to end: the model, the Python data pipelines, the browser app,
-            automated tests and deployment.</dd></div>
+            on a 24-hour price forecast from a model trained only on earlier prices, and charges itself for
+            battery wear.</dd></div>
+          <div><dt>Result</dt><dd><strong>91–95%</strong> of the perfect-hindsight maximum where prices follow a
+            daily pattern (California, Germany), <strong>62–66%</strong> where money comes from spikes (Texas, South
+            Australia). In Germany it earned <strong>€2.45M</strong> in a year, where a rule-based bot lost €0.55M.</dd></div>
+          <div><dt>My role</dt><dd>Built alone, end to end: the model, the price forecasting, the Python data
+            pipelines, the browser app, automated tests and deployment.</dd></div>
         </dl>
         <div class="cs-skills">
           <p class="cs-skills-label" id="skills-label">Skills shown</p>
           <ul class="cs-tags" aria-labelledby="skills-label">
             <li>Dynamic programming</li><li>Markov decision processes</li><li>Optimisation</li>
+            <li>Time-series forecasting</li><li>scikit-learn</li><li>LightGBM</li><li>Walk-forward backtesting</li>
             <li>JavaScript</li><li>Web Workers</li><li>Plotly</li><li>Python</li><li>Data pipelines</li>
             <li>Financial modelling (NPV, IRR)</li><li>Playwright</li><li>GitHub Actions</li><li>Docker</li>
             <li>Accessibility (WCAG AA)</li><li>Offline web app</li>
@@ -154,15 +158,16 @@
         <figcaption>Two days in Germany, 6–7 November 2025: the agent buys in the cheap hours and sells into the peaks.</figcaption>
       </figure>
 
-      <!-- Headline numbers: Germany full year, from docs/methodology.md ("Full-year results"). Update together. -->
+      <!-- Headline numbers: Germany full year on the trained forecast (node tools/case_study_numbers.js). Update
+           together with docs/methodology.md, README.md and the portfolio's home page. -->
       <section class="cs-results-strip" aria-label="Headline results" data-stagger>
         <div class="cs-stat">
-          <p class="cs-stat-value">€2.54M</p>
+          <p class="cs-stat-value">€2.45M</p>
           <p class="cs-stat-label">earned trading on a year of German prices, after battery wear</p>
         </div>
         <div class="cs-stat">
-          <p class="cs-stat-value">93–95%</p>
-          <p class="cs-stat-label">of the perfect-hindsight maximum, in all four markets</p>
+          <p class="cs-stat-value">91%</p>
+          <p class="cs-stat-label">of the perfect-hindsight maximum, planning on a forecast trained on past prices</p>
         </div>
         <div class="cs-stat">
           <p class="cs-stat-value cs-neg">−€0.55M</p>
@@ -196,7 +201,7 @@
             <li><strong>Follow a simple rule</strong> (buy below the recent average, sell above it), and you trade far too
               often on spreads that don't cover the wear.</li>
           </ul>
-          <p>So the question I set out to answer: <em>on real prices, with only a forecast and a fair charge for wear,
+          <p>So the question I set out to answer: <em>on real prices, with only a learned forecast and a fair charge for wear,
             how much can a battery actually earn, and how close is that to the best possible?</em></p>
         </div>
       </section>
@@ -224,13 +229,15 @@
 
           <h3>No peeking at the future</h3>
           <ol class="cs-loop" aria-label="The hourly planning loop">
-            <li><span>1</span>Get a fresh 24-hour price forecast</li>
+            <li><span>1</span>Forecast the next 24 hours from the prices so far</li>
             <li><span>2</span>Re-plan the whole day with dynamic programming</li>
             <li><span>3</span>Execute only the next hour</li>
             <li><span>4</span>Score it on the prices that actually happened</li>
           </ol>
-          <p>The simulated forecast behaves like a real one: it misses short spikes, flattens peaks and dips further
-            ahead, and its errors are correlated. A slider in the demo sets how wrong it is.</p>
+          <p>The forecast comes from a model trained on real prices: a LASSO regression for each hour of the day,
+            on the same hour's price one, two and seven days earlier, the last day's prices, the calendar and the
+            height of the sun. It is retrained every month on everything known before that month, so every forecast
+            in the results is out of sample. A test rewrites the future and checks the forecast doesn't change.</p>
 
           <h3>Two honest benchmarks</h3>
           <dl class="facts cs-facts">
@@ -251,7 +258,7 @@
         </div>
         <div class="cs-body" data-reveal style="--i:1">
           <p>A full year per market: 8,760 hourly re-plans over 35,040 intervals, with the default
-            100 MWh / 25 MW battery.</p>
+            100 MWh / 25 MW battery, planning on the trained forecast.</p>
 
           <p class="cs-table-title" id="t-year">Energy trading over 2025, after battery wear</p>
           <div class="cs-table-wrap" role="region" aria-labelledby="t-year" tabindex="0">
@@ -261,9 +268,9 @@
               </thead>
               <tbody>
                 <tr><th scope="row">California</th><td>$0.87M</td><td>95%</td><td class="cs-neg">−$0.36M</td><td>4.4%</td></tr>
-                <tr><th scope="row">Texas</th><td>$1.13M</td><td>93%</td><td class="cs-neg">−$0.09M</td><td>5.8%</td></tr>
-                <tr><th scope="row">Germany</th><td>€2.54M</td><td>95%</td><td class="cs-neg">−€0.55M</td><td>12.4%</td></tr>
-                <tr><th scope="row">South Australia</th><td>A$8.18M</td><td>93%</td><td>+A$1.33M</td><td>21.2%</td></tr>
+                <tr><th scope="row">Texas</th><td>$0.75M</td><td>62%</td><td class="cs-neg">−$0.09M</td><td>3.8%</td></tr>
+                <tr><th scope="row">Germany</th><td>€2.45M</td><td>91%</td><td class="cs-neg">−€0.55M</td><td>11.9%</td></tr>
+                <tr><th scope="row">South Australia</th><td>A$5.76M</td><td>66%</td><td>+A$1.33M</td><td>14.9%</td></tr>
               </tbody>
             </table>
           </div>
@@ -275,29 +282,56 @@
                 <tr><th scope="col">Market</th><th scope="col">Revenue per year</th><th scope="col">Lifetime value (NPV)</th><th scope="col">IRR</th><th scope="col">Payback</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$2.67M</td><td class="cs-neg">−$0.9M</td><td>7.2%</td><td>8.5 years</td></tr>
-                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$1.32M</td><td class="cs-neg">−$12.6M</td><td class="cs-neg">−6.3%</td><td>Not within 15 years</td></tr>
-                <tr><th scope="row">Germany</th><td>€3.17M</td><td>+€2.5M</td><td>10.0%</td><td>7.3 years</td></tr>
-                <tr><th scope="row">South Australia</th><td>A$8.18M</td><td>+A$21.1M</td><td>16.5%</td><td>5.2 years</td></tr>
+                <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$2.67M</td><td class="cs-neg">−$0.8M</td><td>7.3%</td><td>8.5 years</td></tr>
+                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$0.94M</td><td class="cs-neg">−$15.6M</td><td class="cs-neg">−12.4%</td><td>Not within 15 years</td></tr>
+                <tr><th scope="row">Germany</th><td>€3.08M</td><td>+€1.7M</td><td>9.4%</td><td>7.6 years</td></tr>
+                <tr><th scope="row">South Australia</th><td>A$5.76M</td><td>+A$2.2M</td><td>9.0%</td><td>7.7 years</td></tr>
               </tbody>
             </table>
           </div>
 
+          <h3 id="forecast">The most accurate forecast isn't the most profitable</h3>
+          <p>I trained three forecasters and let the agent trade a year on each. Accuracy and profit disagree: in
+            Germany, gradient-boosted trees have the lowest error, but the agent earns 3 points more on the LASSO
+            forecast. A battery doesn't need the price level, only which hours are cheap and which are dear. So
+            forecasts are judged here by what they earn, and the demo uses LASSO.</p>
+          <p class="cs-table-title" id="t-forecast">Share of the hindsight maximum, by the forecast the agent plans on</p>
+          <div class="cs-table-wrap" role="region" aria-labelledby="t-forecast" tabindex="0">
+            <table class="cs-table" aria-labelledby="t-forecast">
+              <thead>
+                <tr><th scope="col">Market</th><th scope="col">Naive <span class="cs-note">yesterday</span></th><th scope="col">LASSO</th><th scope="col">LightGBM</th><th scope="col">Simulated <span class="cs-note">±20%</span></th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">California</th><td>91%</td><td>95%</td><td>92%</td><td>95%</td></tr>
+                <tr><th scope="row">Texas</th><td>53%</td><td>62%</td><td>58%</td><td>93%</td></tr>
+                <tr><th scope="row">Germany</th><td>87%</td><td>91%</td><td>88%</td><td>95%</td></tr>
+                <tr><th scope="row">South Australia</th><td>46%</td><td>66%</td><td>54%</td><td>93%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>The last column is what the demo used to assume: the actual prices plus a ±20% error. It flattered
+            Texas and South Australia, whose money is in price spikes that past prices can't see coming. The full
+            method and accuracy figures are in the
+            <a href="https://github.com/nolimitbaiza/ai-grid-trader/tree/main/forecast" target="_blank" rel="noopener">forecasting write-up<span class="sr-only"> (opens in a new tab)</span></a>.</p>
+
           <h3>What I took away</h3>
           <ul class="cs-list">
-            <li><strong>A forecast is enough.</strong> Seeing only a forecast, the agent still captures 93–95% of
-              what perfect hindsight could earn.</li>
+            <li><strong>Where prices follow a daily pattern, a learned forecast is enough.</strong> The agent captures
+              95% of the hindsight maximum in California and 91% in Germany. Where money comes from spikes, it's
+              62–66%, and that gap is what a better forecast is worth.</li>
+            <li><strong>Judge a forecast by what it earns.</strong> The forecast with the lowest error wasn't the most
+              profitable, so the model was chosen by trading on it, not by its error.</li>
             <li><strong>Knowing when not to trade is the edge.</strong> The rule-based bot loses money over a year in
               California, Texas and Germany, and over the project's life in all four markets, mostly by cycling on spreads
               that don't pay for the wear.</li>
-            <li><strong>The market matters more than the algorithm.</strong> The same battery pays back in about 5 years
-              in South Australia, doesn't cover its cost of capital in California, and never pays back in Texas at
-              2025 prices, even with the tax credit.</li>
+            <li><strong>The market matters more than the algorithm.</strong> The same battery pays back in under 8 years
+              in Germany and South Australia, doesn't cover its cost of capital in California, and never pays back in
+              Texas at 2025 prices, even with the tax credit.</li>
             <li><strong>Wear pricing is visible.</strong> Drag the demo's wear cost to zero and the agent starts
               micro-cycling straight away.</li>
           </ul>
-          <p class="cs-fine">8% discount rate, 2025 benchmark installed costs. Results are illustrative: forecast error
-            is simulated, and past prices don't guarantee future revenue.</p>
+          <p class="cs-fine">8% discount rate, 2025 benchmark installed costs. Results are illustrative: forecasts are out
+            of sample, but past prices don't guarantee future revenue.</p>
         </div>
       </section>
 
@@ -312,7 +346,7 @@
           <div class="cs-arch" role="group" aria-labelledby="arch-title">
             <p class="cs-arch-lane" id="lane-run">Runs in your browser, no server</p>
             <ol class="cs-arch-flow" aria-labelledby="lane-run">
-              <li><b>Price data</b><span>Python pipelines turn CAISO, AEMO and Energy-Charts data into one file per market</span></li>
+              <li><b>Price data</b><span>Python pipelines turn CAISO, ERCOT, AEMO and Energy-Charts data into one file per market, plus a year of out-of-sample forecasts</span></li>
               <li class="is-core"><b>Planner</b><span>The Markov decision process, solved by dynamic programming</span></li>
               <li><b>Web Workers</b><span>Run a year's 8,760 hourly re-plans without freezing the page</span></li>
               <li><b>Interface</b><span>Plotly charts, “Why this trade?”, Present mode, PDF business case</span></li>
@@ -320,7 +354,7 @@
             <p class="cs-arch-lane" id="lane-ship">Ships on every push</p>
             <ol class="cs-arch-flow" aria-labelledby="lane-ship">
               <li><b>GitHub</b><span>Every push to main, plus a monthly job that refreshes the data</span></li>
-              <li><b>Tests</b><span>Model tests, Playwright in three browsers, an accessibility audit, an offline check</span></li>
+              <li><b>Tests</b><span>Model and forecast tests, Playwright in three browsers, an accessibility audit, an offline check</span></li>
               <li><b>Container</b><span>Caddy in Docker on Railway, with build-stamped files</span></li>
               <li><b>Visitors</b><span>Through Cloudflare; a service worker keeps a copy for offline use</span></li>
             </ol>
@@ -330,7 +364,7 @@
             <div class="fact"><dt>Works offline</dt><dd>Installable app<span>A service worker keeps a copy, so it opens at a venue with no Wi-Fi.</span></dd></div>
             <div class="fact"><dt>Explains itself</dt><dd>“Why this trade?”<span>Click any buy or sell to see the plan, the forecast and the margin the agent had at that moment.</span></dd></div>
             <div class="fact"><dt>Tested on every push</dt><dd>CI with GitHub Actions<span>Model tests, Playwright in Chromium, Firefox and WebKit, an offline check and an axe accessibility audit.</span></dd></div>
-            <div class="fact"><dt>Real data, kept fresh</dt><dd>Python pipelines<span>CAISO, AEMO and Energy-Charts data, refreshed by a monthly job when a new year is complete.</span></dd></div>
+            <div class="fact"><dt>Trained forecasts</dt><dd>scikit-learn and LightGBM<span>Price forecasts trained on CAISO, ERCOT, AEMO and Energy-Charts data, tested walk-forward month by month.</span></dd></div>
             <div class="fact"><dt>Deployed</dt><dd>Docker on Railway<span>A small Caddy container behind Cloudflare, with build-stamped files so a release is never mixed with old caches.</span></dd></div>
           </dl>
         </div>
@@ -345,8 +379,9 @@
         </div>
         <div class="cs-body" data-reveal style="--i:1">
           <ol class="cs-next">
-            <li><strong>A real price forecaster.</strong> Forecast error is simulated today. Training a model on load,
-              wind and solar forecasts would show how much of the remaining 5–7% gap to hindsight a better forecast closes.</li>
+            <li><strong>Outside information for the forecast.</strong> The model only sees past prices. Load, wind and
+              solar forecasts, and the market operator's own pre-dispatch prices, should close much of the gap in Texas
+              and South Australia.</li>
             <li><strong>Physics-based degradation.</strong> Wear is a flat cost per cycle. Making it depend on depth of
               discharge, state of charge and temperature would change which cycles are worth taking.</li>
             <li><strong>Co-optimising grid services.</strong> Power for frequency services is reserved up front. Deciding
@@ -374,7 +409,7 @@
               <li><a href="#guide-markets">Markets</a></li>
               <li><a href="#guide-chart">Chart and numbers</a></li>
               <li><a href="#guide-why">Why this trade?</a></li>
-              <li><a href="#guide-sees">Forecast or hindsight</a></li>
+              <li><a href="#guide-sees">What the agent sees</a></li>
               <li><a href="#guide-settings">Settings</a></li>
               <li><a href="#guide-compare">Comparison</a></li>
               <li><a href="#guide-year">Full year</a></li>
@@ -490,11 +525,13 @@
           <p><strong>Previous trade</strong> and <strong>Next trade</strong> step through every decision in order,
             and × closes the panel.</p>
 
-          <h3 id="guide-sees">Forecast or perfect hindsight <kbd>H</kbd></h3>
-          <p>The <strong>Agent sees</strong> switch above the chart sets what the AI knows. <strong>Forecast</strong>
-            is the realistic case: it plans on an imperfect forecast, re-plans every hour and is scored on the prices
-            that actually happened. <strong>Perfect hindsight</strong> lets it see every future price, which is the
-            most any strategy could earn. Switching between the two shows what forecast error costs.</p>
+          <h3 id="guide-sees">What the agent sees <kbd>H</kbd></h3>
+          <p>The <strong>Agent sees</strong> switch above the chart sets what the AI knows. <strong>Trained
+            forecast</strong> is the realistic case for real markets: it plans on the forecast of a model trained
+            only on earlier prices, re-plans every hour and is scored on the prices that actually happened.
+            <strong>Simulated</strong> is a what-if: the actual prices plus the error set by the Forecast error
+            slider, and the only option for simulated markets. <strong>Perfect hindsight</strong> lets it see every
+            future price, which is the most any strategy could earn. <kbd>H</kbd> switches hindsight on and off.</p>
 
           <h3 id="guide-settings">Settings</h3>
           <p>The first four sliders sit under the chart, and the rest open under <strong>More settings</strong>.
@@ -516,8 +553,8 @@
             </div>
             <div>
               <dt>Forecast error</dt>
-              <dd>How wrong the forecast is, from none to ±40%. Like a real forecast, its errors grow further ahead,
-                miss short spikes and flatten peaks and dips.</dd>
+              <dd>For the simulated forecast: how wrong it is, from none to ±40%. Like a real forecast, its errors
+                grow further ahead, miss short spikes and flatten peaks and dips.</dd>
             </div>
             <div>
               <dt>Price volatility</dt>
@@ -662,7 +699,7 @@
               <tbody>
                 <tr><th scope="row"><kbd>1</kbd>–<kbd>8</kbd></th><td>Switch market: 1–4 simulated, 5–8 real</td><td>The same</td></tr>
                 <tr><th scope="row"><kbd>N</kbd></th><td>New day</td><td>–</td></tr>
-                <tr><th scope="row"><kbd>H</kbd></th><td>Forecast or perfect hindsight</td><td>–</td></tr>
+                <tr><th scope="row"><kbd>H</kbd></th><td>Perfect hindsight on or off</td><td>–</td></tr>
                 <tr><th scope="row"><kbd>F</kbd></th><td>Start Present</td><td>Full screen on or off</td></tr>
                 <tr><th scope="row"><kbd>K</kbd></th><td>Auto-play on or off</td><td>–</td></tr>
                 <tr><th scope="row"><kbd>T</kbd></th><td>Light or dark</td><td>The same</td></tr>

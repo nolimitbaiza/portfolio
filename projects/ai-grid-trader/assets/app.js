@@ -125,7 +125,7 @@
   // Fixed lifetime assumptions (shown on the page).
   const LIFE = { calendarFade: 0.01, augmentAt: 0.8, augDecline: 0.03, omPct: 0.015, warrantyCycles: 365, availability: 0.95 };
 
-  const DEFAULTS = { p: "typical", d: null, mode: "forecast", cap: 100, pw: 25, wear: 500, fe: 20, vol: 5,
+  const DEFAULTS = { p: "typical", d: null, mode: "model", cap: 100, pw: 25, wear: 500, fe: 20, vol: 5,
                      eff: 88, frag: 300, capex: 250, itc: 0, lo: 10, hi: 90, seed: 42,
                      res: 20, svc: 8, capp: 40, solar: 0, life: 15, disc: 8, clife: 6000, aug: 150 };
 
@@ -138,6 +138,11 @@
   const parseNaive = E.parseNaive, fmtNaive = E.fmtNaive;
   const fmtDay = (ms) => { const d = new Date(ms); return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MO[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
   const fmtShortDay = (ms) => { const d = new Date(ms); return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MO[d.getUTCMonth()]}`; };
+  // How the agent's forecast is described in sentences: "the trained model's forecast" or
+  // "a forecast with ±20% error".
+  const forecastWords = () => (effMode(state) === "model"
+    ? `the trained model's forecast (${MODELS[state.p].info.model === "lasso" ? "LASSO, retrained monthly" : "retrained monthly"})`
+    : `a simulated forecast with ±${state.fe}% error`);
   const fmtClock = (ms) => { const d = new Date(ms); return `${WD[d.getUTCDay()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 
   // ------------------------------------------------------------------------------------
@@ -150,20 +155,45 @@
 
   // Real prices are loaded only when a market is opened (assets/data/prices-<market>.js), so the
   // first visit downloads just the page; the offline cache stores them in the background.
+  // Each real market also has a trained model's price forecasts (assets/data/forecast-<market>.js,
+  // made by forecast/backtest.py), loaded alongside its prices. Without them (an old cached copy,
+  // a failed download) the agent falls back to the simulated forecast.
   const marketLoads = {};
+  const MODELS = {};
   const isLoaded = (key) => !!(SIM[key] || key === "upload" || (REAL[key] && REAL[key].prices));
+  const hasModel = (key) => !!MODELS[key];
+  // The agent's view in effect: "model" (the trained forecast), "forecast" (simulated) or "hindsight".
+  const effMode = (s) => (s.mode === "model" && !hasModel(s.p) ? "forecast" : s.mode);
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => { s.remove(); reject(new Error("load failed")); };
+    document.head.appendChild(s);
+  });
   function ensureMarket(key) {
-    if (isLoaded(key)) return Promise.resolve();
+    if (isLoaded(key) && (SIM[key] || key === "upload" || marketLoads[key])) return marketLoads[key] || Promise.resolve();
     if (!marketLoads[key]) {
-      marketLoads[key] = new Promise((resolve, reject) => {
-        const s = document.createElement("script");
-        s.src = `assets/data/prices-${key}.js?v=${BUILD}`;
-        s.onload = () => (REAL[key] && REAL[key].prices ? resolve() : reject(new Error("no prices")));
-        s.onerror = () => { delete marketLoads[key]; s.remove(); reject(new Error("load failed")); };
-        document.head.appendChild(s);
-      });
+      const prices = isLoaded(key) ? Promise.resolve()
+        : loadScript(`assets/data/prices-${key}.js?v=${BUILD}`)
+          .then(() => { if (!(REAL[key] && REAL[key].prices)) throw new Error("no prices"); });
+      const model = loadScript(`assets/data/forecast-${key}.js?v=${BUILD}`).then(() => {
+        const info = window.GRID_FORECASTS && window.GRID_FORECASTS[key];
+        // Only forecasts made for the year of prices on show (a data refresh retrains them).
+        if (info && REAL[key] && info.year === REAL[key].year) {
+          MODELS[key] = { info, hourly: E.decodeForecast(info) };
+        }
+        if (info) delete window.GRID_FORECASTS[key];
+      }, () => {});
+      marketLoads[key] = Promise.all([prices, model]).catch((err) => { delete marketLoads[key]; throw err; });
     }
     return marketLoads[key];
+  }
+  // The trained forecasts for the whole year of the market being shown, as forecast(from, length).
+  function yearForecast(key) {
+    const m = MODELS[key];
+    if (!m.fn) m.fn = E.modelForecast(Float64Array.from(realMarket(key).prices), m.hourly);
+    return m.fn;
   }
   // Default 48 hours for a real market: a representative (median-spread) window, not the best one.
   const defaultDay = (key) => { const m = realMarket(key); return m ? Math.min(m.typical || 0, dayCount(m) - 1) : 0; };
@@ -193,7 +223,10 @@
     CUR = mk.currency;
     const t0 = performance.now();
     const free = state.solar > 0 ? E.solarClipping(mk.startMs, N, solarSite(state.p), state.solar, 1 + (state.d | 0)).free : null;
-    const w = E.runWindow(mk.prices, tradingBattery(state), { mode: state.mode, fe: state.fe, seed: state.seed, free });
+    const mode = effMode(state), off = (mk.d || 0) * STEPS_PER_DAY;
+    const yearFc = mode === "model" ? yearForecast(state.p) : null;
+    const w = E.runWindow(mk.prices, tradingBattery(state), { mode: mode === "model" ? "forecast" : mode, fe: state.fe, seed: state.seed, free,
+                                                             forecast: yearFc ? (from, length) => yearFc(off + from, length) : null });
     const ms = performance.now() - t0;
     // Upfront cost net of any investment tax credit.
     const capexGross = state.cap * 1000 * state.capex;
@@ -248,7 +281,7 @@
   const hasYearData = (key) => { const m = realMarket(key); return !!m && priceCount(m) >= 28 * STEPS_PER_DAY; };
   function annualKey(s) {
     const src = s.p === "upload" && uploaded ? `${uploaded.name}:${uploaded.prices.length}` : "";
-    return [s.p, src, ...BATTERY_KEYS.map((k) => s[k]), s.mode, s.fe, s.seed].join("|");
+    return [s.p, src, ...BATTERY_KEYS.map((k) => s[k]), effMode(s), s.fe, s.seed].join("|");
   }
 
   function requestAnnual() {
@@ -268,7 +301,9 @@
     const b = {};
     for (const k of BATTERY_KEYS) b[k] = state[k];
     b.pw = tradingBattery(state).pw;
-    const opts = { mode: state.mode, fe: state.fe, seed: state.seed,
+    const mode = effMode(state);
+    const opts = { mode: mode === "model" ? "forecast" : mode, fe: state.fe, seed: state.seed,
+                   model: mode === "model" ? MODELS[state.p].hourly : null,
                    solar: state.solar > 0 ? { site: solarSite(state.p), mwDC: state.solar, seed: 1 } : null };
     let worker = null;
     job.cancel = () => { job.cancelled = true; if (worker) worker.terminate(); };
@@ -313,7 +348,7 @@
     if (SIM[p] || REAL[p]) s.p = p;
     if (SIM[s.p]) { s.vol = SIM[s.p].volatility; s.seed = SIM[s.p].seed; }
     Object.assign(s, streamDefaults(s.p, s));
-    if (params.get("mode") === "hindsight") s.mode = "hindsight";
+    if (["hindsight", "forecast"].includes(params.get("mode"))) s.mode = params.get("mode");
     for (const c of CONTROLS) {
       const v = parseFloat(params.get(c.key));
       if (Number.isFinite(v)) s[c.key] = Math.min(c.max, Math.max(c.min, v));
@@ -503,7 +538,7 @@
       : `Here the AI earns ${money(-uplift)} less than the bot, using ${ai.runs} runs to the bot's ${bot.runs}.`;
     if (ai.runs === 0) { $("insight").innerHTML = text; return; }
     if (r.useForecast && r.captured != null) {
-      text += ` Trading on a forecast with ±${state.fe}% error, it still captures <b>${Math.round(r.captured)}%</b> of what perfect hindsight would earn.`;
+      text += ` Trading on ${forecastWords()}, it captures <b>${Math.round(r.captured)}%</b> of what perfect hindsight would earn.`;
     } else if (!r.useForecast) {
       text += " In this view the agent knows future prices exactly: the theoretical upper bound.";
     }
@@ -572,7 +607,7 @@
     const days = Math.floor(m.prices.length / STEPS_PER_DAY);
     $("annual-title").textContent = days >= 365 ? `A full year: ${m.label}, ${m.year || ""}`.trim() : `${days} days: ${m.label}`;
     const agent = r.useForecast
-      ? `The AI re-plans every hour on a forecast with ±${state.fe}% error and a 24-hour look-ahead`
+      ? `The AI re-plans every hour on ${forecastWords()}, looking 24 hours ahead`
       : "Perfect-hindsight view: the AI sees every price in advance";
     $("annual-note").textContent = `${agent}. Hindsight is one optimisation over the whole period: the most any strategy could earn.`
       + (days < 365 ? ` Annual figures are scaled from ${days} days.` : "");
@@ -897,6 +932,7 @@
       ensureMarket(key).then(() => {
         document.body.classList.remove("loading-data");
         if (kiosk.on) return;                       // auto-play continues on its own
+        syncControls();                             // the trained-forecast button now that it has loaded
         scheduleRender();
       }, () => {
         document.body.classList.remove("loading-data");
@@ -1053,7 +1089,7 @@
     for (const c of CONTROLS) {
       const n = Math.round((c.max - c.min) / c.step);
       const every = Math.max(1, Math.ceil(n / 400));
-      const texts = c.simOnly ? ["real data"] : [];
+      const texts = c.simOnly ? ["real data"] : c.key === "fe" ? ["trained model"] : [];
       for (let i = 0; i <= n; i += every) texts.push(c.fmt(+(c.min + i * c.step).toFixed(6)));
       texts.push(c.fmt(c.max));
       const widest = Math.max(...texts.map((t) => measure.measureText(t).width));
@@ -1072,10 +1108,10 @@
   function updateOutputs() {
     fitOutputs();
     for (const c of CONTROLS) {
-      const disabled = !!(c.simOnly && !SIM[state.p]);
-      $("in-" + c.key).disabled = disabled;
-      $("field-" + c.key).classList.toggle("disabled", disabled);
-      $("out-" + c.key).textContent = disabled ? "real data" : c.fmt(state[c.key]);
+      const real = !!(c.simOnly && !SIM[state.p]), model = c.key === "fe" && effMode(state) !== "forecast";
+      $("in-" + c.key).disabled = real || model;
+      $("field-" + c.key).classList.toggle("disabled", real || model);
+      $("out-" + c.key).textContent = real ? "real data" : model ? (effMode(state) === "model" ? "trained model" : "none") : c.fmt(state[c.key]);
     }
   }
 
@@ -1086,7 +1122,10 @@
       setPct(input);
     }
     document.querySelectorAll(".chip[data-key]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.key === state.p)));
-    document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)));
+    document.querySelectorAll(".seg button").forEach((b) => {
+      b.hidden = b.dataset.mode === "model" && !hasModel(state.p);
+      b.setAttribute("aria-pressed", String(b.dataset.mode === effMode(state)));
+    });
     placeSeg();
     updateOutputs();
   }
@@ -1192,7 +1231,7 @@
     if (kiosk.on) stopKiosk();
     hideExplain();
     stage.on = true;
-    if (state.mode !== "forecast") { state.mode = "forecast"; syncControls(); render(); }   // the realistic story
+    if (state.mode === "hindsight") { state.mode = "model"; syncControls(); render(); }   // the realistic story
     Object.assign(stage, { i: 0, name: "market", sub: 0, upto: 0, key: stageKey(), openKey: stageKey(), fs: false });
     document.body.classList.add("presenting");
     for (const el of document.querySelectorAll("body > header, body > main, body > footer")) el.inert = true;
@@ -1557,7 +1596,7 @@
       return;
     }
     kiosk.i++;
-    state.p = key; state.d = SIM[key] ? 0 : defaultDay(key); state.mode = "forecast";
+    state.p = key; state.d = SIM[key] ? 0 : defaultDay(key); state.mode = "model";
     if (SIM[key]) { state.seed = SIM[key].seed; state.vol = SIM[key].volatility; }
     syncControls();
     kiosk.t = 0;
@@ -1657,7 +1696,7 @@
           : `${esc(m.name)}, ${fmtDay(r.mk.startMs)} – ${fmtDay(r.mk.startMs + DAY_MS)}`;
     const source = r.mk.real ? esc(m.source) : "Simulated prices";
     const agent = r.useForecast
-      ? `Forecast-driven: ±${state.fe}% forecast error, re-planned every hour${y ? " with a 24-hour look-ahead" : ""}`
+      ? `Plans on ${forecastWords()}, re-planned every hour${y ? " with a 24-hour look-ahead" : ""}`
       : "Perfect hindsight (theoretical maximum)";
     const kpi = (label, value, sub) => `<div class="rp-kpi"><div class="l">${label}</div><div class="v">${value}</div><div class="s">${sub}</div></div>`;
     const payback = r.annual > 0 ? `${(r.capex / r.annual).toFixed(1)}-year payback` : "no payback at these settings";
@@ -1754,7 +1793,7 @@
       <ul class="rp-notes">
         <li>${annualNote}</li>
         <li>${r.stack && (r.stack.services || r.stack.capacity) ? `Grid services at ${CUR}${state.svc} per MW per hour${MARKET_INFO[state.p] && state.svc === MARKET_DEFAULTS[state.p].svc ? ` (${SV.year} market average)` : ""}; capacity payments are an assumption.` : "Energy arbitrage only; grid services and capacity payments are not included."}${MARKET_INFO[state.p] && state.capex === MARKET_DEFAULTS[state.p].capex ? ` Installed cost: ${esc(MARKET_INFO[state.p].cost)}.` : ""} Lifetime: health falls 20% over ${state.clife.toLocaleString("en-US")} cycles plus 1% a year; new cells at ${CUR}${state.aug}/kWh below 80% health; O&amp;M 1.5% of installed cost a year; ${state.itc ? `${state.itc}% investment tax credit on the installed cost; no other tax` : "no tax"} or financing.</li>
-        <li>Battery wear is charged at the stated cost per full cycle. Forecast error is simulated on top of actual prices.</li>
+        <li>Battery wear is charged at the stated cost per full cycle. ${effMode(state) === "model" ? "The forecasts are out of sample: each month's come from a model trained only on earlier prices." : "Forecast error is simulated on top of actual prices."}</li>
         <li>Illustrative estimate, not a financial forecast or investment advice.</li>
       </ul>
       <div class="rp-foot"><span>AI Grid Trader by ${OWNER.name} · ${OWNER.linkedin}</span><span>${esc(location.origin + location.pathname)}</span></div>`;
@@ -1835,7 +1874,7 @@
       const n = parseInt(e.key, 10);
       if (n >= 1 && n <= q.length) selectMarket(q[n - 1]);
       else if (/^n$/i.test(e.key)) newDay();
-      else if (/^h$/i.test(e.key)) setMode(state.mode === "forecast" ? "hindsight" : "forecast");
+      else if (/^h$/i.test(e.key)) setMode(state.mode === "hindsight" ? "model" : "hindsight");
       else if (/^f$/i.test(e.key)) openStage();
       else if (/^k$/i.test(e.key)) (kiosk.on ? stopKiosk() : startKiosk());
       else if (/^t$/i.test(e.key)) window.Site.toggleTheme();

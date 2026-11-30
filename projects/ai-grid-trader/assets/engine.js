@@ -235,10 +235,49 @@ function createEngine() {
     return out;
   }
 
+  // The hourly forecasts in assets/data/forecast-<market>.js: base64 of little-endian int16, x scale.
+  function decodeForecast(info) {
+    const bin = atob(info.data), out = new Float32Array(bin.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      const v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+      out[i] = (v >= 32768 ? v - 65536 : v) / info.scale;
+    }
+    return out;
+  }
+
+  // A trained model's forecasts (forecast/ in this repository): `hourly` holds, for every hour of
+  // the year, the model's 24 hourly prices issued at the start of that hour, from earlier prices
+  // only. Returns forecast(from, length) for quarter-hour steps: each hour's forecast plus the
+  // usual shape within the hour (each quarter-hour's average gap to its hour's mean over the
+  // previous 7 days, all before `from`). Beyond 24 hours, the forecast for the same hour a day
+  // earlier in the window is repeated. `from` must be on the hour.
+  function modelForecast(prices, hourly) {
+    const hours = hourly.length / 24;
+    return (from, length) => {
+      const i = Math.min(hours - 1, Math.floor(from / STEPS_PER_HOUR)), out = new Float64Array(length);
+      for (let k = 0; k < length; k++) {
+        const t = from + k;
+        let shape = 0, n = 0;
+        for (let d = 1; n < 7; d++) {                     // the 7 latest days before `from`
+          const s = t - d * STEPS_PER_DAY;
+          if (s >= from) continue;
+          if (s < 0) break;
+          const h0 = s - (s % STEPS_PER_HOUR);
+          let hm = 0;
+          for (let q = 0; q < STEPS_PER_HOUR; q++) hm += prices[h0 + q];
+          shape += prices[s] - hm / STEPS_PER_HOUR; n++;
+        }
+        const ahead = Math.floor(k / STEPS_PER_HOUR) % 24;
+        out[k] = hourly[i * 24 + ahead] + (n ? shape / n : 0);
+      }
+      return out;
+    };
+  }
+
   // Realistic agent for the 48-hour view: re-plans every hour on the latest forecast, executes the
   // next hour. Every hourly plan (its forecast and intended trades) is kept, so any trade can be
   // explained later from what the agent believed at the time. (Solar output is treated as known.)
-  function forecastAgent(prices, b, g, errPct, seed, meanP, free) {
+  function forecastAgent(prices, b, g, errPct, seed, meanP, free, forecastFn) {
     const T = prices.length;
     const moves = new Float64Array(T), soc = new Float64Array(T);
     const scale = std(prices) + 0.5 * Math.abs(meanP);
@@ -246,7 +285,7 @@ function createEngine() {
     const plans = [];
     let s = g.s0, m = IDLE;
     for (let tau = 0; tau < T; tau += STEPS_PER_HOUR) {
-      const f = forecastAt(prices, smooth, tau, errPct, scale, meanP, seed);
+      const f = forecastFn ? forecastFn(tau, T - tau) : forecastAt(prices, smooth, tau, errPct, scale, meanP, seed);
       const plan = solve(f, b, g, meanP, T - tau, false, free ? free.subarray(tau) : null);
       const planned = new Float64Array(T - tau), plannedSoc = new Float64Array(T - tau);
       rollout(plan, g, T - tau, s, m, planned, plannedSoc, 0);
@@ -382,16 +421,18 @@ function createEngine() {
   }
 
   // ---------------------------------------------------------------------------- one 48h window
-  // opts: { mode: "forecast" | "hindsight", fe: forecast error %, seed, free (clipped solar per step) }
+  // opts: { mode: "forecast" | "hindsight", fe: forecast error %, seed, free (clipped solar per step),
+  //         forecast(from, length): a trained model's forecast for this window (else the simulated one) }
   function runWindow(prices, b, opts) {
     const g = socGrid(b);
     const meanP = mean(prices);
     const free = opts.free || null;
     const hind = settle(prices, hindsightAgent(prices, b, g, meanP, free), b, g, meanP, free);
-    const useForecast = opts.mode === "forecast" && opts.fe > 0;
+    const model = typeof opts.forecast === "function" ? opts.forecast : null;
+    const useForecast = opts.mode === "forecast" && (model || opts.fe > 0);
     let ai = hind, forecast = null, plans = null;
     if (useForecast) {
-      const run = forecastAgent(prices, b, g, opts.fe, opts.seed, meanP, free);
+      const run = forecastAgent(prices, b, g, opts.fe, opts.seed, meanP, free, model);
       ai = settle(prices, run, b, g, meanP, free);
       forecast = run.forecast;
       plans = run.plans;
@@ -517,6 +558,8 @@ function createEngine() {
   //    most any strategy could have earned.
   //  - Rule-based bot over the same prices.
   // opts.solar: { site, mwDC, seed } adds co-located solar whose clipped output charges the battery for free.
+  // opts.model: a trained model's hourly forecasts for this year (see modelForecast), or
+  // opts.forecast(from, length): the AI plans on those instead of the simulated forecasts.
   // Results are reported per calendar month; `scale` converts to 365 days if the data is shorter.
   function annual(prices, startMs, b, opts, onProgress) {
     const days = Math.floor(prices.length / STEPS_PER_DAY);
@@ -524,7 +567,8 @@ function createEngine() {
     const all = prices.length === T ? prices : prices.subarray(0, T);
     const g = socGrid(b);
     const meanAll = mean(all);
-    const useForecast = opts.mode === "forecast" && opts.fe > 0;
+    const model = typeof opts.forecast === "function" ? opts.forecast : opts.model ? modelForecast(all, opts.model) : null;
+    const useForecast = opts.mode === "forecast" && (model || opts.fe > 0);
     const replanSteps = Math.max(1, Math.round((opts.replanHours || 1) * STEPS_PER_HOUR));
     const lookahead = Math.max(replanSteps, Math.round((opts.lookaheadHours || 24) * STEPS_PER_HOUR));
     const solar = opts.solar && opts.solar.mwDC > 0 ? solarClipping(startMs, T, opts.solar.site, opts.solar.mwDC, opts.solar.seed || 1) : null;
@@ -541,7 +585,8 @@ function createEngine() {
         const win = all.subarray(from, end);
         const meanW = mean(win);
         const scale = std(win) + 0.5 * Math.abs(meanW);
-        const plan = forecastAt(win, smooth.subarray(from, end), 0, opts.fe, scale, meanW, (opts.seed || 0) + n * 7919);
+        const plan = model ? model(from, end - from)
+          : forecastAt(win, smooth.subarray(from, end), 0, opts.fe, scale, meanW, (opts.seed || 0) + n * 7919);
         const pol = solve(plan, b, g, mean(plan), replanSteps, end < T, free ? free.subarray(from, end) : null);
         ({ s, m } = rollout(pol, g, Math.min(replanSteps, win.length), s, m, moves, soc, from));
         if (onProgress && n % 96 === 0) onProgress(0.15 + 0.85 * from / T);
@@ -660,7 +705,7 @@ function createEngine() {
   return {
     STEPS_PER_HOUR, STEPS_PER_DAY, DT, N, IDLE, CHARGE, DISCHARGE, DAY_MS, STEP_MS,
     mean, std, parseNaive, fmtNaive, todayMs, mulberry32, gaussian,
-    generateMarket, socGrid, solve, rollout, hindsightAgent, smooth3h, forecastAt, forecastAgent,
+    generateMarket, socGrid, solve, rollout, hindsightAgent, smooth3h, forecastAt, decodeForecast, modelForecast, forecastAgent,
     runBot, settle, runWindow, annual, parseDate, parseUpload,
     SOLAR_SITES, DC_AC_RATIO, solarProfile, solarClipping, explainTrade, lifetime,
   };
