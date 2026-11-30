@@ -38,6 +38,10 @@ const ASSETS = [
   "assets/data/forecast-ercot.js" + V,
   "assets/data/forecast-de.js" + V,
   "assets/data/forecast-sa.js" + V,
+  "assets/data/services-caiso.js" + V,    // every hour's grid-services price (the hourly choice)
+  "assets/data/services-ercot.js" + V,
+  "assets/data/services-de.js" + V,
+  "assets/data/services-sa.js" + V,
   "assets/img/profile.jpg" + V,
   "assets/img/profile-64.jpg" + V,
   "assets/img/demo-loop.jpg" + V,

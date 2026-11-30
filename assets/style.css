@@ -290,7 +290,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .kpis-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 4px; }
-.annual-body { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px 32px; align-items: start; }
+.annual-body { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px 32px; align-items: start; }
 .annual-body .compare { margin-top: 12px; }
 .annual.pending .kpis-4, .annual.pending .annual-body { opacity: .35; filter: grayscale(1); transition: opacity .2s; }
 .sw-bar { width: 10px; height: 10px; border-radius: 2px; background: var(--ink); }
@@ -324,7 +324,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 .stack, .lifetime { margin-top: 16px; }
 .stack-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; margin: 4px 0 18px; background: var(--soft); }
 .seg-part { min-width: 4px; }
-.stack-body { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px 40px; align-items: start; }
+.stack-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px 40px; align-items: start; }
 .stack-table td:first-child { color: var(--ink); }
 .row-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -492,7 +492,7 @@ body.embed { background: transparent; }
 }
 @media (max-width: 880px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
-  .split, .annual-body, .stack-body, .life-charts { grid-template-columns: 1fr; }
+  .split, .annual-body, .stack-body, .life-charts { grid-template-columns: minmax(0, 1fr); }   /* charts can't widen the card */
   #stack-controls { order: -1; margin-bottom: 8px; }   /* above the table, whose notes change length */
   .explain-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpis-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -516,6 +516,7 @@ body.embed { background: transparent; }
   .brand-name { display: none; }
   .seg-label, .seg-long { display: none; }
   .seg-short { display: inline; }
+  .seg-labelled .seg-label { display: inline; }   /* a switch whose short labels need their heading */
   .kb-connect { margin-left: 0; }
   .kb-connect img { width: 52px; height: 52px; }
   .actions { gap: 4px; }

@@ -7,7 +7,7 @@ the trading chart.
     python tools/serve.py &
     python tools/build_og_card.py [http://localhost:8600/]
 
-Keep the numbers in step with the hero on index.html (node tools/writing_numbers.js).
+Keep the numbers in step with the hero on index.html (node tools/case_study_numbers.js in the project).
 """
 import sys
 from pathlib import Path
@@ -50,8 +50,8 @@ h1 em {{ font-style: normal; text-decoration: underline; text-decoration-color: 
 <div class="seek"><i></i>Looking for a new grad role in energy software</div>
 <div class="foot">
   <div class="stats">
-    <div class="stat">AI Grid Trader: <b>€2.48M</b> a year in Germany</div>
-    <div class="stat"><b class="pos">93%</b> of perfect hindsight</div>
+    <div class="stat">AI Grid Trader: <b>€3.69M</b> a year in Germany</div>
+    <div class="stat"><b class="pos">84%</b> of perfect hindsight</div>
   </div>
   <div class="site">baizakisaev.com</div>
 </div>

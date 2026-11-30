@@ -98,6 +98,23 @@ def run(pw, label, browser_type, **ctx):
         check("revenue streams total shown", "Total per year" in page.inner_text("#stack-table"))
         life = page.locator("#life-kpis .value").all_inner_texts()
         check("lifetime figures shown", len(life) == 4 and all(life), " | ".join(life))
+        # Grid services: chosen every hour by default; the switch holds a fixed share instead, and back.
+        stack = page.inner_text("#stack-table")
+        check("grid services chosen hourly by default",
+              page.get_attribute('.seg button[data-gs="hourly"]', "aria-pressed") == "true" and "chosen hour by hour" in stack,
+              " ".join(stack.split())[:160])
+        settled = "!document.getElementById('stack').classList.contains('pending') && !document.querySelector('#annual-status .spinner')"
+        page.click('.seg button[data-gs="fixed"]')
+        try:
+            page.wait_for_function(f"document.getElementById('stack-table').innerText.includes('kept back all year') && {settled}", timeout=120000)
+        except Exception:
+            pass
+        check("grid services switch holds a fixed share", "kept back all year" in page.inner_text("#stack-table"))
+        page.click('.seg button[data-gs="hourly"]')
+        try:
+            page.wait_for_function(f"document.getElementById('stack-table').innerText.includes('chosen hour by hour') && {settled}", timeout=60000)
+        except Exception:
+            pass
         # Charts below the fold are drawn when they come near the screen (faster first load).
         page.locator("#lifetime").scroll_into_view_if_needed()
         try:
@@ -284,7 +301,7 @@ def run(pw, label, browser_type, **ctx):
     # The hero leads with the full-year results; the card lists its stack; About has the Now line.
     proof = about.text_content(".proof")              # includes the screen-reader values (the visible ones count up)
     check("Home page: hero shows the full-year results",
-          "€2.48 million" in proof and "plus €3.03 million" in proof and "93%" in proof, " ".join(proof.split())[:160])
+          "€3.69 million" in proof and "plus €3.61 million" in proof and "84%" in proof, " ".join(proof.split())[:160])
     check("Home page: AI Grid Trader card lists its stack", "JavaScript · Python" in about.inner_text("#work .project >> nth=0"))
     check("Home page: Now line in About", "new grad role" in about.inner_text("#about .now"))
     # Recruiter details: the new grad role in the hero and contact, the method, Pitwall's numbers, Skills.
