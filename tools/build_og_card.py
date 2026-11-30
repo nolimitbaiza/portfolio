@@ -50,7 +50,7 @@ h1 em {{ font-style: normal; text-decoration: underline; text-decoration-color: 
 <div class="seek"><i></i>Looking for a new grad role in energy software</div>
 <div class="foot">
   <div class="stats">
-    <div class="stat">AI Grid Trader: <b>€3.69M</b> a year in Germany</div>
+    <div class="stat">AI Grid Trader: <b>€3.66M</b> a year in Germany</div>
     <div class="stat"><b class="pos">84%</b> of perfect hindsight</div>
   </div>
   <div class="site">baizakisaev.com</div>

@@ -148,8 +148,9 @@
           <p class="cs-fine">Numbers come from AI Grid Trader's engine with the demo's default battery for each market
             (100 MWh, 25 MW, 88% round trip), a ±20% forecast error unless stated, and 2025 prices. In California,
             Texas and Germany a fifth of the power is held back for grid services, and the figures are for trading
-            alone. The demo now also chooses its grid-services share every hour and counts it in every comparison;
-            the <a href="ai-grid-trader-case-study#services">case study</a> has those numbers. To reproduce the ones here, run
+            alone, with a flat wear cost per cycle. The demo now also chooses its grid-services share every hour and
+            counts it in every comparison, and takes wear from NREL's cell-ageing model; the
+            <a href="ai-grid-trader-case-study#services">case study</a> has those numbers. To reproduce the ones here, run
             <code>node tools/writing_numbers.js</code> in the <a href="https://github.com/nolimitbaiza/ai-grid-trader" target="_blank" rel="noopener">project repository<span class="sr-only"> (opens in a new tab)</span></a>.</p>
         </div>
       </div>

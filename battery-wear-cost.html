@@ -84,7 +84,7 @@
 
       <div class="cs-body post-body">
         <h2>The price of one cycle</h2>
-        <p>A battery's cells lose a little capacity every time they charge and discharge. The demo assumes cells
+        <p>A battery's cells lose a little capacity every time they charge and discharge. This post assumes cells
           last about 6,000 full cycles before they're down to 80% of their capacity, so each cycle uses up
           1/6,000th of that 20%, and replacing it means buying new cells. For a 100 MWh battery in Germany, with
           cells at about €120 per kWh:</p>
@@ -146,17 +146,22 @@
             It's the difference between a bot that looks clever and one that makes money.</li>
         </ul>
 
-        <h2>What I'd check next</h2>
-        <p>The ledger charges wear in proportion to the energy moved. Real cells also age with time, temperature,
-          depth of discharge and how fast they're charged. Modelling those would make wear depend on <em>how</em>
-          the battery is cycled, not just how much, and I expect it would penalise the bot's frequent small trades
-          even more.</p>
+        <h2>What I checked next</h2>
+        <p>The ledger here charges wear in proportion to the energy moved. Real cells also age with time,
+          temperature, depth of discharge and how fast they're charged, so I later swapped in NREL's ageing model
+          for LFP cells. I expected it to penalise the bot's frequent small trades even more. Per cycle, it didn't:
+          cycling ageing slows as it builds up, so a flat price per cycle slightly overcharges a battery that cycles
+          a lot. The bot still uses up 2.3 to 3.9 times the agent's capacity in California, Texas and Germany, simply
+          because it cycles so much more. The bigger surprise was time: calendar ageing slows as cells get older, so
+          the agent no longer needs new cells within 15 years, and its lifetime value rose. The
+          <a href="ai-grid-trader-case-study#wear">case study</a> has the numbers.</p>
         <div class="post-end">
           <p class="cs-fine">Numbers come from AI Grid Trader's engine with the demo's default battery for each market
             (100 MWh, 25 MW, 88% round trip), a ±20% forecast error unless stated, and 2025 prices. In California,
             Texas and Germany a fifth of the power is held back for grid services, and the figures are for trading
-            alone. The demo now also chooses its grid-services share every hour and counts it in every comparison;
-            the <a href="ai-grid-trader-case-study#services">case study</a> has those numbers. To reproduce the ones here, run
+            alone, with the flat wear cost described above. The demo now also chooses its grid-services share every
+            hour and counts it in every comparison, and takes wear from NREL's cell-ageing model; the
+            <a href="ai-grid-trader-case-study#services">case study</a> has those numbers. To reproduce the ones here, run
             <code>node tools/writing_numbers.js</code> in the <a href="https://github.com/nolimitbaiza/ai-grid-trader" target="_blank" rel="noopener">project repository<span class="sr-only"> (opens in a new tab)</span></a>.</p>
         </div>
       </div>

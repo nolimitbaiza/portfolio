@@ -115,6 +115,26 @@ def run(pw, label, browser_type, **ctx):
             page.wait_for_function(f"document.getElementById('stack-table').innerText.includes('chosen hour by hour') && {settled}", timeout=60000)
         except Exception:
             pass
+        # Wear model: NREL's cell model by default (with a cell-temperature slider); the switch swaps in the
+        # flat cost per cycle (with a cycle-life slider) and resets the agent's wear price to match, and back.
+        wear_state = """() => [document.querySelector('.seg button[data-wm="nrel"]').getAttribute('aria-pressed'),
+            document.getElementById('field-temp').hidden, document.getElementById('field-clife').hidden,
+            document.getElementById('out-wear').textContent]"""
+        nrel = page.evaluate(wear_state)
+        check("wear model: NREL's cell model by default, priced at €350 a cycle",
+              nrel[0] == "true" and not nrel[1] and nrel[2] and "350" in nrel[3], str(nrel))
+        page.click('.seg button[data-wm="flat"]')
+        page.wait_for_timeout(300)
+        flat = page.evaluate(wear_state)
+        check("wear model switch: flat per cycle shows cycle life, €400 a cycle",
+              flat[0] == "false" and flat[1] and not flat[2] and "400" in flat[3], str(flat))
+        page.click('.seg button[data-wm="nrel"]')
+        try:
+            page.wait_for_function(f"document.getElementById('out-wear').textContent.includes('350') && {settled}", timeout=120000)
+        except Exception:
+            pass
+        check("NREL's model shows what sitting charged costs",
+              "sitting charged" in page.inner_text("#annual-compare"), " ".join(page.inner_text("#annual-compare").split())[-120:])
         # Charts below the fold are drawn when they come near the screen (faster first load).
         page.locator("#lifetime").scroll_into_view_if_needed()
         try:
@@ -129,7 +149,7 @@ def run(pw, label, browser_type, **ctx):
         # "none" -> "$40 per kW per year" used to re-wrap the label; text above it changed length).
         moved = page.evaluate("""async () => {
             const out = [];
-            for (const id of ['in-capp', 'in-solar', 'in-clife', 'in-res']) {
+            for (const id of ['in-capp', 'in-solar', 'in-temp', 'in-res']) {
                 const input = document.getElementById(id), card = input.closest('.card'), start = input.value, tops = new Set();
                 for (let i = 0; i <= 8; i++) {
                     input.value = +input.min + (input.max - input.min) * i / 8;
@@ -301,7 +321,7 @@ def run(pw, label, browser_type, **ctx):
     # The hero leads with the full-year results; the card lists its stack; About has the Now line.
     proof = about.text_content(".proof")              # includes the screen-reader values (the visible ones count up)
     check("Home page: hero shows the full-year results",
-          "€3.69 million" in proof and "plus €3.61 million" in proof and "84%" in proof, " ".join(proof.split())[:160])
+          "€3.66 million" in proof and "plus €3.59 million" in proof and "84%" in proof, " ".join(proof.split())[:160])
     check("Home page: AI Grid Trader card lists its stack", "JavaScript · Python" in about.inner_text("#work .project >> nth=0"))
     check("Home page: Now line in About", "new grad role" in about.inner_text("#about .now"))
     # Recruiter details: the new grad role in the hero and contact, the method, Pitwall's numbers, Skills.
