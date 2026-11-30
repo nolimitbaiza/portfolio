@@ -12,7 +12,7 @@
   "use strict";
 
   const E = window.GridEngine;
-  const { N, DT, IDLE, CHARGE, DISCHARGE, DAY_MS, STEP_MS, STEPS_PER_DAY } = E;
+  const { N, DT, IDLE, CHARGE, DISCHARGE, DAY_MS, STEP_MS, STEPS_PER_DAY, STEPS_PER_HOUR } = E;
 
   // Simulated scenarios (48 hours each).
   const SIM = {
@@ -57,8 +57,8 @@
     { key: "lo",    label: "Lowest charge level",   min: 0,   max: 45,    step: 5,   fmt: (v) => `${v}%` },
     { key: "hi",    label: "Highest charge level",  min: 55,  max: 100,   step: 5,   fmt: (v) => `${v}%` },
     // Revenue streams
-    { key: "res",   label: "Power reserved for grid services", min: 0, max: 50, step: 5, fmt: (v) => (v ? `${v}%` : "none"), group: "stack" },
-    { key: "svc",   label: "Grid services price",   min: 0,   max: 40,    step: 0.1,  fmt: (v) => `${CUR}${v} per MW per hour`, group: "stack" },
+    { key: "res",   label: "Fixed share for grid services", min: 0, max: 50, step: 5, fmt: (v) => (v ? `${v}% of power` : "none"), group: "stack" },
+    { key: "svc",   label: "Grid services price, average", min: 0, max: 40, step: 0.1, fmt: (v) => `${CUR}${v} per MW per hour`, group: "stack" },
     { key: "capp",  label: "Capacity payment",      min: 0,   max: 200,   step: 5,   fmt: (v) => (v ? `${CUR}${v} per kW per year` : "none"), group: "stack" },
     { key: "solar", label: "Co-located solar",      min: 0,   max: 500,   step: 10,  fmt: (v) => (v ? `${v} MW of panels` : "none"), group: "stack" },
     // Battery lifetime
@@ -99,7 +99,7 @@
       cost: "€205/kWh all-in: BloombergNEF's 2025 Europe turnkey average ($177/kWh, about €155) plus about €50/kWh for installation and grid connection",
     },
     sa: {
-      svc: `South Australia's ${SV.year} average for the six contingency FCAS markets combined (raise and lower, 6 s / 60 s / 5 min): A$${SV.sa.svc} per MW per hour (AEMO). Power is not reserved by default because trading pays far more here`,
+      svc: `South Australia's ${SV.year} average for the six contingency FCAS markets combined (raise and lower, 6 s / 60 s / 5 min): A$${SV.sa.svc} per MW per hour (AEMO). The fixed share is none by default because trading pays far more here; choosing hourly, the AI holds some power back, more on days when these prices are high`,
       cost: "A$385/kWh all-in: CSIRO GenCost 2025-26, 4-hour battery (A$265 battery + A$120 balance of plant)",
     },
   };
@@ -125,7 +125,9 @@
   // Fixed lifetime assumptions (shown on the page).
   const LIFE = { calendarFade: 0.01, augmentAt: 0.8, augDecline: 0.03, omPct: 0.015, warrantyCycles: 365, availability: 0.95 };
 
-  const DEFAULTS = { p: "typical", d: null, mode: "model", cap: 100, pw: 25, wear: 500, fe: 20, vol: 5,
+  // gs: how the AI sells grid services: "hourly" (it chooses every hour how much power to hold back)
+  // or "fixed" (it holds the fixed share all year, like the rule-based bot always does).
+  const DEFAULTS = { p: "typical", d: null, mode: "model", gs: "hourly", cap: 100, pw: 25, wear: 500, fe: 20, vol: 5,
                      eff: 88, frag: 300, capex: 250, itc: 0, lo: 10, hi: 90, seed: 42,
                      res: 20, svc: 8, capp: 40, solar: 0, life: 15, disc: 8, clife: 6000, aug: 150 };
 
@@ -160,6 +162,7 @@
   // a failed download) the agent falls back to the simulated forecast.
   const marketLoads = {};
   const MODELS = {};
+  const SVC = {};                      // hourly grid-services prices (assets/data/services-<market>.js)
   const isLoaded = (key) => !!(SIM[key] || key === "upload" || (REAL[key] && REAL[key].prices));
   const hasModel = (key) => !!MODELS[key];
   // The agent's view in effect: "model" (the trained forecast), "forecast" (simulated) or "hindsight".
@@ -185,7 +188,12 @@
         }
         if (info) delete window.GRID_FORECASTS[key];
       }, () => {});
-      marketLoads[key] = Promise.all([prices, model]).catch((err) => { delete marketLoads[key]; throw err; });
+      const services = loadScript(`assets/data/services-${key}.js?v=${BUILD}`).then(() => {
+        const info = window.GRID_SERVICE_PRICES && window.GRID_SERVICE_PRICES[key];
+        if (info && REAL[key] && info.year === REAL[key].year) SVC[key] = E.decodeSeries(info);
+        if (info) delete window.GRID_SERVICE_PRICES[key];
+      }, () => {});
+      marketLoads[key] = Promise.all([prices, model, services]).catch((err) => { delete marketLoads[key]; throw err; });
     }
     return marketLoads[key];
   }
@@ -218,6 +226,73 @@
   // The battery as the trading engine sees it: power reserved for grid services can't be traded.
   const tradingBattery = (s) => ({ ...s, pw: Math.max(1, s.pw * (1 - s.res / 100)) });
 
+  // ------------------------------------------------------------------------------------
+  // Grid services
+  // ------------------------------------------------------------------------------------
+  // Choosing hourly, the AI decides every hour how much of its power to hold back for grid services
+  // (assets/engine.js, servicesAgent), so it trades with all of it. With a fixed share, it holds that
+  // share all year, as the rule-based bot always does.
+  const aiHourly = (s) => s.gs === "hourly";
+  const aiBattery = (s) => (aiHourly(s) ? s : tradingBattery(s));
+  const fixedMW = (s) => (s.pw * s.res) / 100;
+  // The service price for every hour of the year: a real market's hourly prices, scaled so their
+  // average is the "Grid services price" setting (by default the year's own average, so unchanged).
+  // Simulated markets and uploads get that price every hour.
+  const svcCache = { key: "", prices: null };
+  function svcPrices(s) {
+    const real = SVC[s.p], base = real && SV[s.p] ? SV[s.p].svc : 0;
+    const key = `${s.p}|${s.svc}|${!!real}`;
+    if (svcCache.key !== key) {
+      svcCache.prices = real && base > 0 ? Float64Array.from(real, (v) => (v * s.svc) / base) : new Float64Array(24 * 367).fill(s.svc);
+      svcCache.key = key;
+    }
+    return svcCache.prices;
+  }
+  // The engine's settings for the hourly choice (null with a fixed share), for prices starting at
+  // hour `offset` of the year.
+  const servicesOpts = (s, offset) => (aiHourly(s)
+    ? { ...(E.SERVICE_RULES[s.p] || E.SERVICE_RULES.other), prices: svcPrices(s), fallback: s.svc, availability: LIFE.availability, offset }
+    : null);
+  // What holding `mw` all the time earns in each of `hours` hours from `offset`.
+  const fixedIncome = (mw, prices, offset, hours) =>
+    Float64Array.from({ length: hours }, (_, h) => mw * prices[offset + h] * LIFE.availability);
+
+  // Every comparison counts grid services: `net`, `revenue` and the running totals become trading
+  // plus services (after battery wear); trading alone stays in tradingNet / tradingRevenue.
+  // `hourly`: what services earned in each hour of the window.
+  function withServices(res, hourly) {
+    const out = { ...res, tradingNet: res.net, tradingRevenue: res.revenue };
+    out.stepNet = Float64Array.from(res.stepNet);
+    out.cum = Float64Array.from(res.cum);
+    let add = 0;
+    for (let t = 0; t < res.moves.length; t++) {
+      const v = hourly[Math.floor(t / STEPS_PER_HOUR)] / STEPS_PER_HOUR;
+      out.stepNet[t] += v; add += v; out.cum[t] += add;
+    }
+    return Object.assign(out, { services: add, net: res.net + add, revenue: res.revenue + add });
+  }
+  // The same for a full-year result: the AI's services from the engine (choosing hourly) or the
+  // fixed share; the bot's from the fixed share. Months get their own services income.
+  function yearWithServices(y, s, startMs) {
+    const prices = svcPrices(s), hours = y.days * 24;
+    const fixed = fixedIncome(fixedMW(s), prices, 0, hours), fixedMonths = y.ai.monthly.map(() => 0);
+    let i = 0, key = null;
+    for (let h = 0; h < hours; h++) {
+      const dt = new Date(startMs + h * 3600e3), k = dt.getUTCFullYear() * 12 + dt.getUTCMonth();
+      if (key !== null && k !== key) i++;
+      key = k;
+      fixedMonths[i] += fixed[h];
+    }
+    const total = fixedMonths.reduce((a, v) => a + v, 0);
+    const fold = (x, own) => {
+      const months = own ? x.monthly.map((mo) => mo.services) : fixedMonths, services = own ? x.services : total;
+      return { ...x, tradingNet: x.net, tradingRevenue: x.revenue, services, net: x.net + services, revenue: x.revenue + services,
+               reservedMW: own ? x.reservedMW : fixedMW(s), monthly: x.monthly.map((mo, j) => ({ ...mo, net: mo.net + months[j] })) };
+    };
+    const own = aiHourly(s);
+    return { ...y, ai: fold(y.ai, own), hind: fold(y.hind, own), bot: fold(y.bot, false) };
+  }
+
   function simulate(state) {
     const mk = marketFor(state);
     CUR = mk.currency;
@@ -225,25 +300,31 @@
     const free = state.solar > 0 ? E.solarClipping(mk.startMs, N, solarSite(state.p), state.solar, 1 + (state.d | 0)).free : null;
     const mode = effMode(state), off = (mk.d || 0) * STEPS_PER_DAY;
     const yearFc = mode === "model" ? yearForecast(state.p) : null;
-    const w = E.runWindow(mk.prices, tradingBattery(state), { mode: mode === "model" ? "forecast" : mode, fe: state.fe, seed: state.seed, free,
-                                                             forecast: yearFc ? (from, length) => yearFc(off + from, length) : null });
+    const hourly = aiHourly(state), offH = off / STEPS_PER_HOUR;
+    const w = E.runWindow(mk.prices, aiBattery(state), { mode: mode === "model" ? "forecast" : mode, fe: state.fe, seed: state.seed, free,
+                                                         forecast: yearFc ? (from, length) => yearFc(off + from, length) : null,
+                                                         services: servicesOpts(state, offH), bot: hourly ? tradingBattery(state) : null });
+    const fixed = fixedIncome(fixedMW(state), svcPrices(state), offH, N / STEPS_PER_HOUR);
+    const ai = withServices(w.ai, hourly ? w.ai.svcHourly : fixed), hind = withServices(w.hind, hourly ? w.hind.svcHourly : fixed);
+    const bot = withServices(w.bot, fixed);
     const ms = performance.now() - t0;
     // Upfront cost net of any investment tax credit.
     const capexGross = state.cap * 1000 * state.capex;
     const capex = capexGross * (1 - state.itc / 100);
     // Annual figures: the full-year simulation when it's available for this market, otherwise
     // (simulated markets) the 48-hour result scaled to a year.
-    const year = mk.real ? annualCache.get(annualKey(state)) || null : null;
+    const raw = mk.real ? annualCache.get(annualKey(state)) || null : null;
+    const year = raw ? yearWithServices(raw, state, parseNaive(mk.meta.start)) : null;
     const X = Array.from({ length: N }, (_, t) => fmtNaive(mk.startMs + t * STEP_MS));
     const r = {
       mk, X, XEND: fmtNaive(mk.startMs + N * STEP_MS), prices: mk.prices, ms, w,
-      ai: w.ai, hind: w.hind, bot: w.bot, forecast: w.forecast, useForecast: w.useForecast,
-      capex, capexGross, year, captured: w.hind.net > 1 ? (w.ai.net / w.hind.net) * 100 : null,
+      ai, hind, bot, forecast: w.forecast, useForecast: w.useForecast,
+      capex, capexGross, year, captured: hind.net > 1 ? (ai.net / hind.net) * 100 : null,
     };
     // Annual figures use every revenue stream: energy trading (full-year simulation when available,
     // otherwise the 48 hours scaled up) plus grid services and capacity payments.
     r.stack = revenueStack(r, state);
-    r.annual = r.stack ? r.stack.total : w.ai.net * 182.5;
+    r.annual = r.stack ? r.stack.total : ai.net * 182.5;
     r.roi = (r.annual / capex) * 100;
     r.payback = r.annual > 0 ? capex / r.annual : Infinity;
     return r;
@@ -257,15 +338,16 @@
     if (pending) return null;
     const k = r.year ? r.year.scale : 182.5;                  // full year, or 48 hours scaled up
     const src = r.year ? { ai: r.year.ai, bot: r.year.bot } : { ai: r.ai, bot: r.bot };
-    const reservedMW = s.pw * s.res / 100;
-    const services = reservedMW * s.svc * 8760 * LIFE.availability;
+    // Power held back on average: the AI's hourly choices, or the fixed share.
+    const reservedMW = !aiHourly(s) ? fixedMW(s) : r.year ? r.year.ai.reservedMW : E.mean(r.w.ai.reserve);
+    const services = src.ai.services * k, botServices = src.bot.services * k;
     const duration = s.cap / s.pw;
     const capacity = s.capp * s.pw * 1000 * Math.min(1, duration / 4);   // shorter than 4 h counts less
-    const energy = src.ai.net * k;
+    const energy = src.ai.tradingNet * k;
     return {
       basis: r.year ? (r.year.scale > 1.01 ? `scaled from ${r.year.days} days` : `full year ${r.mk.meta.year || ""}`.trim()) : "scaled from 48 hours",
-      energy, energyGross: src.ai.revenue * k, cycles: src.ai.cycles * k,
-      botGross: src.bot.revenue * k, botCycles: src.bot.cycles * k,
+      energy, energyGross: src.ai.tradingRevenue * k, cycles: src.ai.cycles * k, botServices,
+      botGross: src.bot.tradingRevenue * k, botCycles: src.bot.cycles * k,
       solarMWh: (src.ai.solarMWh || 0) * k, solarValue: (src.ai.solarValue || 0) * k,
       services, capacity, reservedMW, duration, total: energy + services + capacity,
     };
@@ -277,11 +359,11 @@
   // ------------------------------------------------------------------------------------
   const annualCache = new Map();
   let annualJob = null, annualTimer = 0;
-  const BATTERY_KEYS = ["cap", "pw", "wear", "eff", "frag", "lo", "hi", "res", "solar"];
+  const BATTERY_KEYS = ["cap", "pw", "wear", "eff", "frag", "lo", "hi", "res", "solar"];   // what the year's run depends on
   const hasYearData = (key) => { const m = realMarket(key); return !!m && priceCount(m) >= 28 * STEPS_PER_DAY; };
   function annualKey(s) {
     const src = s.p === "upload" && uploaded ? `${uploaded.name}:${uploaded.prices.length}` : "";
-    return [s.p, src, ...BATTERY_KEYS.map((k) => s[k]), effMode(s), s.fe, s.seed].join("|");
+    return [s.p, src, ...BATTERY_KEYS.map((k) => s[k]), effMode(s), s.fe, s.seed, s.gs, aiHourly(s) ? s.svc : ""].join("|");
   }
 
   function requestAnnual() {
@@ -300,10 +382,11 @@
     const m = realMarket(state.p);
     const b = {};
     for (const k of BATTERY_KEYS) b[k] = state[k];
-    b.pw = tradingBattery(state).pw;
+    b.pw = aiBattery(state).pw;
     const mode = effMode(state);
     const opts = { mode: mode === "model" ? "forecast" : mode, fe: state.fe, seed: state.seed,
                    model: mode === "model" ? MODELS[state.p].hourly : null,
+                   services: servicesOpts(state, 0), bot: aiHourly(state) ? { ...b, pw: tradingBattery(state).pw } : null,
                    solar: state.solar > 0 ? { site: solarSite(state.p), mwDC: state.solar, seed: 1 } : null };
     let worker = null;
     job.cancel = () => { job.cancelled = true; if (worker) worker.terminate(); };
@@ -349,6 +432,7 @@
     if (SIM[s.p]) { s.vol = SIM[s.p].volatility; s.seed = SIM[s.p].seed; }
     Object.assign(s, streamDefaults(s.p, s));
     if (["hindsight", "forecast"].includes(params.get("mode"))) s.mode = params.get("mode");
+    if (["hourly", "fixed"].includes(params.get("gs"))) s.gs = params.get("gs");
     for (const c of CONTROLS) {
       const v = parseFloat(params.get(c.key));
       if (Number.isFinite(v)) s[c.key] = Math.min(c.max, Math.max(c.min, v));
@@ -365,6 +449,7 @@
     params.set("p", state.p);
     if (!SIM[state.p]) params.set("d", state.d);
     params.set("mode", state.mode);
+    params.set("gs", state.gs);
     for (const c of CONTROLS) if (!(c.simOnly && !SIM[state.p])) params.set(c.key, state[c.key]);
     if (SIM[state.p]) params.set("seed", state.seed);
     history.replaceState(null, "", location.pathname + location.search + "#" + params.toString());
@@ -488,7 +573,7 @@
       const i = Math.max(0, t - 1);
       const net = t ? ai.cum[i] : 0, botNet = t ? bot.cum[i] : 0, up = net - botNet;
       return [
-        { label: "Net profit so far", value: money(net), sub: "after battery wear", cls: net < 0 ? "neg" : "" },
+        { label: "Net profit so far", value: money(net), sub: "trading and grid services, after wear", cls: net < 0 ? "neg" : "" },
         { label: "vs. rule-based bot so far", value: signedMoney(up), sub: `bot: ${money(botNet)}`, cls: up >= 0 ? "pos" : "neg" },
         { label: "Of hindsight maximum", value: "…", sub: "after 48 hours" },
         { label: "Battery cycles so far", value: (t ? ai.cumCycles[i] : 0).toFixed(2), sub: `bot: ${(t ? bot.cumCycles[i] : 0).toFixed(2)}` },
@@ -505,7 +590,7 @@
       : { label: "Estimated annual ROI", value: `${r.roi.toFixed(1)}%`, cls: r.roi < 0 ? "neg" : "",
           sub: `${payback} · ${r.year ? (r.year.scale > 1.01 ? `from ${r.year.days} days` : `full year ${r.mk.meta.year || ""}`.trim()) : "scaled from 48 h"}` };
     return [
-      { label: "Net profit, 48 hours", value: money(ai.net), sub: "after battery wear", cls: ai.net < 0 ? "neg" : "" },
+      { label: "Net profit, 48 hours", value: money(ai.net), sub: "trading and grid services, after wear", cls: ai.net < 0 ? "neg" : "" },
       { label: "vs. rule-based bot", value: signedMoney(uplift), sub: `bot: ${money(bot.net)}`, cls: uplift >= 0 ? "pos" : "neg" },
       { label: "Of hindsight maximum", value: captured,
         sub: r.useForecast ? `max: ${money(hind.net)}` : "agent sees the future" },
@@ -531,12 +616,16 @@
       ? `while using <b>${saved.toFixed(1)} fewer cycles</b>`
       : saved < -0.05 ? `using <b>${(-saved).toFixed(1)} more cycles</b> where they pay off` : "with a similar number of cycles";
     let text = ai.runs === 0
-      ? `In these 48 hours no price gap was big enough to pay for battery wear and efficiency losses, so the AI <b>held</b> and saved the battery${bot.net < 0 ? `, while the rule-based bot <b>lost ${money(-bot.net)}</b> by trading anyway` : ""}.`
+      ? `In these 48 hours no price gap was big enough to pay for battery wear and efficiency losses, so the AI <b>did not trade</b> and saved the battery${bot.net < 0 ? `, while the rule-based bot <b>lost ${money(-bot.net)}</b> by trading anyway` : ""}.`
         + (r.year ? " The full-year results below show where it does trade." : "")
       : uplift >= 0
       ? `The AI earns <b>${signedMoney(uplift).slice(1)} more</b> than a rule-based bot over 48 hours, ${cyclePart}, in <b>${ai.runs}</b> charge and discharge runs (bot: ${bot.runs}).`
       : `Here the AI earns ${money(-uplift)} less than the bot, using ${ai.runs} runs to the bot's ${bot.runs}.`;
-    if (ai.runs === 0) { $("insight").innerHTML = text; return; }
+    const held = aiHourly(state) && r.w.ai.reserve ? E.mean(r.w.ai.reserve) : 0;
+    const svcText = !aiHourly(state) ? ""
+      : held > 0.05 ? ` It held back <b>${held.toFixed(1)} MW</b> on average for grid services, earning ${money(ai.services)}.`
+      : " Grid services paid less than trading here, so it held no power back for them.";
+    if (ai.runs === 0) { $("insight").innerHTML = text + svcText; return; }
     if (r.useForecast && r.captured != null) {
       text += ` Trading on ${forecastWords()}, it captures <b>${Math.round(r.captured)}%</b> of what perfect hindsight would earn.`;
     } else if (!r.useForecast) {
@@ -546,7 +635,7 @@
     text += hurdle > 0.5
       ? ` It only cycles when the price gap beats about <b>${CUR}${Math.round(hurdle)}/MWh</b> of battery wear.`
       : " With wear priced at zero, it trades on almost any price gap.";
-    $("insight").innerHTML = text;
+    $("insight").innerHTML = text + svcText;
   }
 
   function sourceText(r) {
@@ -558,7 +647,8 @@
   function compareRows(r) {
     const { ai, hind, bot } = r;
     return [
-      ["Trading revenue", money(ai.revenue), money(hind.revenue), money(bot.revenue)],
+      ["Trading revenue", money(ai.tradingRevenue), money(hind.tradingRevenue), money(bot.tradingRevenue)],
+      ["Grid services", money(ai.services), money(hind.services), money(bot.services)],
       ["Battery wear", money(-ai.wear), money(-hind.wear), money(-bot.wear)],
       ["Net profit", money(ai.net), money(hind.net), money(bot.net), "total"],
       ["Cycles used", ai.cycles.toFixed(2), hind.cycles.toFixed(2), bot.cycles.toFixed(2)],
@@ -583,8 +673,11 @@
   function annualRows(y) {
     const s = y.scale;
     return [
+      ["Trading, after wear", money(y.ai.tradingNet * s), money(y.hind.tradingNet * s), money(y.bot.tradingNet * s)],
+      ["Grid services", money(y.ai.services * s), money(y.hind.services * s), money(y.bot.services * s)],
       ["Net revenue per year", money(y.ai.net * s), money(y.hind.net * s), money(y.bot.net * s), "total"],
       ["Battery wear per year", money(-y.ai.wear * s), money(-y.hind.wear * s), money(-y.bot.wear * s)],
+      ["Power held for grid services", `${y.ai.reservedMW.toFixed(1)} MW`, `${y.hind.reservedMW.toFixed(1)} MW`, `${y.bot.reservedMW.toFixed(1)} MW`],
       ["Cycles per year", Math.round(y.ai.cycles * s), Math.round(y.hind.cycles * s), Math.round(y.bot.cycles * s)],
       ["Charge / discharge runs", fmtNum(y.ai.runs * s), fmtNum(y.hind.runs * s), fmtNum(y.bot.runs * s)],
     ];
@@ -609,7 +702,8 @@
     const agent = r.useForecast
       ? `The AI re-plans every hour on ${forecastWords()}, looking 24 hours ahead`
       : "Perfect-hindsight view: the AI sees every price in advance";
-    $("annual-note").textContent = `${agent}. Hindsight is one optimisation over the whole period: the most any strategy could earn.`
+    const gsNote = aiHourly(state) ? " Every hour it also chooses how much power to hold back for grid services" : "";
+    $("annual-note").textContent = `${agent}.${gsNote}${gsNote ? "." : ""} Hindsight is one optimisation over the whole period: the most any strategy could earn.`
       + (days < 365 ? ` Annual figures are scaled from ${days} days.` : "");
     renderAnnualStatus();
     sec.classList.toggle("pending", !y);
@@ -620,7 +714,7 @@
     const payback = annualNet > 0 ? `${(r.capex / annualNet).toFixed(1)}-year payback` : "no payback at these settings";
     const pctMax = y.hind.net > 1 ? `${Math.round((y.ai.net / y.hind.net) * 100)}%` : "—";
     const kpis = [
-      { label: days >= 365 ? "Net revenue in the year" : "Net revenue per year", value: money(annualNet), sub: "after battery wear", cls: annualNet < 0 ? "neg" : "" },
+      { label: days >= 365 ? "Net revenue in the year" : "Net revenue per year", value: money(annualNet), sub: "trading and grid services, after wear", cls: annualNet < 0 ? "neg" : "" },
       { label: "vs. rule-based bot", value: signedMoney((y.ai.net - y.bot.net) * s), sub: `bot: ${money(y.bot.net * s)}`,
         cls: y.ai.net >= y.bot.net ? "pos" : "neg" },
       { label: "Of hindsight maximum", value: pctMax, sub: `max: ${money(y.hind.net * s)}` },
@@ -670,7 +764,8 @@
     // While the full year re-runs, the card dims and keeps its text (a shorter "Waiting..." line
     // would move the sliders under it).
     if (!st) { if (!$("stack-note").textContent) $("stack-note").textContent = "Waiting for the full-year simulation…"; return; }
-    $("stack-note").textContent = `Per year, ${st.basis}. Energy trading is after battery wear; grid services and capacity payments are paid for availability.`;
+    $("stack-note").textContent = `Per year, ${st.basis}. Energy trading is after battery wear; grid services and capacity payments are paid for availability.`
+      + (aiHourly(state) ? " The AI chooses every hour how much power to hold back for grid services." : "");
     const c = palette();
     const parts = [
       { label: "Energy trading", value: st.energy, color: c.ink },
@@ -686,7 +781,9 @@
       [`<span class="dot" style="background:${c.ink}"></span>Energy trading`, money(st.energy),
         st.solarMWh > 0.5 ? `includes ${fmtNum(st.solarMWh)} MWh of free clipped solar (worth about ${money(st.solarValue)} at market prices)` : "buying low and selling high, after battery wear"],
       [`<span class="dot" style="background:${c.soc}"></span>Grid services`, money(st.services),
-        st.reservedMW > 0 ? `${st.reservedMW.toFixed(1)} MW kept back for frequency services, ${Math.round(LIFE.availability * 100)}% availability` : "no power reserved"],
+        aiHourly(state)
+          ? `${st.reservedMW.toFixed(1)} MW held back on average, chosen hour by hour ${effMode(state) === "hindsight" ? "knowing every price" : "against forecast prices"}; ${Math.round(LIFE.availability * 100)}% availability`
+          : st.reservedMW > 0 ? `${st.reservedMW.toFixed(1)} MW kept back all year for frequency services, ${Math.round(LIFE.availability * 100)}% availability` : "no power reserved"],
       [`<span class="dot" style="background:${c.price}"></span>Capacity payments`, money(st.capacity),
         state.capp > 0 ? `paid for being available at peak${st.duration < 4 ? `; counts ${Math.round(Math.min(1, st.duration / 4) * 100)}% for a ${st.duration.toFixed(1)}-hour battery` : ""}` : "this market has no capacity payment set"],
     ];
@@ -699,8 +796,10 @@
       ? ` Solar: ${state.solar} MW of panels on a ${(state.solar / E.DC_AC_RATIO).toFixed(0)} MW inverter (simulated output typical for the region, not measured). The battery stores the midday output the inverter can't export, for free; on its own that adds little, since the main benefits of pairing with solar (shared grid connection, tax credits) aren't modelled.`
       : "";
     const info = MARKET_INFO[state.p];
-    const svcTxt = info ? `Grid-services price: ${info.svc}.` : "Grid-services price: an illustrative assumption for this market.";
-    $("stack-source").textContent = `${svcTxt} Capacity payments are an illustrative assumption: California pays for capacity through resource adequacy contracts, whose prices vary widely; Texas (an energy-only market), Germany and Australia's NEM have no capacity payment. Power kept back for grid services is not available for trading, and the simulations reflect that.` + solarTxt;
+    const svcTxt = (info ? `Grid-services price: ${info.svc}.` : "Grid-services price: an illustrative assumption for this market.")
+      + (aiHourly(state) && SVC[state.p] ? ` Choosing hourly, the AI trades against each hour's actual price (${REAL[state.p].year}), scaled to the average set above, and plans on the same hour's average over the past week.` : "")
+      + ` The rule-based bot holds the fixed share${state.res ? ` (${state.res}%)` : ""} all year.`;
+    $("stack-source").textContent = `${svcTxt} Capacity payments are an illustrative assumption: California pays for capacity through resource adequacy contracts, whose prices vary widely; Texas (an energy-only market), Germany and Australia's NEM have no capacity payment. Power held back for grid services can't be traded, and the battery keeps enough energy and room to deliver it, as each market requires; the simulations reflect both.` + solarTxt;
   }
 
   // ------------------------------------------------------------------------------------
@@ -712,7 +811,7 @@
       years: state.life, capex: r.capex, omBase: r.capexGross, capKWh: state.cap * 1000,
       trading: who === "bot" ? st.botGross : st.energyGross,
       cyclesPerYear: who === "bot" ? st.botCycles : st.cycles,
-      other: st.services + st.capacity,
+      other: (who === "bot" ? st.botServices : st.services) + st.capacity,
       cycleLife: state.clife, calendarFade: LIFE.calendarFade, augmentAt: LIFE.augmentAt, augCost: state.aug,
       augDecline: LIFE.augDecline, omPct: LIFE.omPct, discount: state.disc / 100, warrantyCycles: LIFE.warrantyCycles,
     };
@@ -797,7 +896,7 @@
 
   function showExplain(t, focus) {
     const r = last;
-    const x = E.explainTrade(r.prices, r.w, tradingBattery(state), t);
+    const x = E.explainTrade(r.prices, r.w, aiBattery(state), t);
     if (!x) { hideExplain(); return; }
     const p2 = (v) => `${CUR}${Math.round(v).toLocaleString("en-US")}`;
     const at = (i) => fmtClock(parseNaive(r.X[i]));
@@ -913,14 +1012,15 @@
   // "Agent sees" switch: a pill slides under the selected option. Measured from the buttons, so it
   // follows the font, the language of the labels and the window size.
   function placeSeg() {
-    const seg = document.querySelector(".seg");
-    const on = seg && seg.querySelector('button[aria-pressed="true"]');
-    if (!on || !on.offsetWidth) return;  // hidden (auto-play): placed again when it shows
-    seg.style.setProperty("--seg-x", on.offsetLeft + "px");
-    seg.style.setProperty("--seg-w", on.offsetWidth + "px");
-    if (!seg.classList.contains("has-ind")) {
-      seg.classList.add("has-ind");
-      requestAnimationFrame(() => requestAnimationFrame(() => seg.classList.add("ind-ready")));
+    for (const seg of document.querySelectorAll(".seg")) {
+      const on = seg.querySelector('button[aria-pressed="true"]');
+      if (!on || !on.offsetWidth) continue;  // hidden (auto-play): placed again when it shows
+      seg.style.setProperty("--seg-x", on.offsetLeft + "px");
+      seg.style.setProperty("--seg-w", on.offsetWidth + "px");
+      if (!seg.classList.contains("has-ind")) {
+        seg.classList.add("has-ind");
+        requestAnimationFrame(() => requestAnimationFrame(() => seg.classList.add("ind-ready")));
+      }
     }
   }
 
@@ -1064,7 +1164,13 @@
     for (const id of ["sim-chips", "real-chips"]) {
       $(id).addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) selectMarket(b.dataset.key); });
     }
-    document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    document.querySelectorAll(".seg button[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    document.querySelectorAll(".seg button[data-gs]").forEach((b) => b.addEventListener("click", () => {
+      holdInPlace(b);
+      state.gs = b.dataset.gs;
+      syncControls();
+      scheduleRender();
+    }));
   }
 
   function buildRealChips() {
@@ -1122,10 +1228,11 @@
       setPct(input);
     }
     document.querySelectorAll(".chip[data-key]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.key === state.p)));
-    document.querySelectorAll(".seg button").forEach((b) => {
+    document.querySelectorAll(".seg button[data-mode]").forEach((b) => {
       b.hidden = b.dataset.mode === "model" && !hasModel(state.p);
       b.setAttribute("aria-pressed", String(b.dataset.mode === effMode(state)));
     });
+    document.querySelectorAll(".seg button[data-gs]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.gs === state.gs)));
     placeSeg();
     updateOutputs();
   }
@@ -1479,7 +1586,7 @@
 
   // The "why" card for one trade, in a few large lines (the page's "Why this trade?" has the detail).
   function tradeCallout(r, t) {
-    const x = E.explainTrade(r.prices, r.w, tradingBattery(state), t);
+    const x = E.explainTrade(r.prices, r.w, aiBattery(state), t);
     if (!x) return "";
     const at = (i) => fmtClock(parseNaive(r.X[i]));
     const buy = x.kind === "buy";
@@ -1703,7 +1810,7 @@
     let kpis, table, chartTitle, legend;
     if (y) {
       const s = y.scale;
-      kpis = kpi(days >= 365 ? `Net revenue, ${m.year || "full year"}` : "Net revenue per year", money(y.ai.net * s), "after battery wear")
+      kpis = kpi(days >= 365 ? `Net revenue, ${m.year || "full year"}` : "Net revenue per year", money(y.ai.net * s), "trading and grid services, after wear")
         + kpi("Annual ROI", `${r.roi.toFixed(1)}%`, payback)
         + kpi("Of the hindsight maximum", y.hind.net > 1 ? `${Math.round((y.ai.net / y.hind.net) * 100)}%` : "—", `max: ${money(y.hind.net * s)}`)
         + kpi("Cycles per year", Math.round(y.ai.cycles * s), `rule-based bot: ${Math.round(y.bot.cycles * s)}`);
@@ -1712,7 +1819,7 @@
       legend = "Black bars: AI agent · blue dashed: perfect-hindsight maximum.";
     } else {
       const k = kpiList(r);
-      kpis = kpi("Net profit over 48 hours", k[0].value, "after battery wear")
+      kpis = kpi("Net profit over 48 hours", k[0].value, "trading and grid services, after wear")
         + kpi("Annualised net revenue", money(r.annual), "48 hours × 182.5")
         + kpi("Estimated annual ROI", `${r.roi.toFixed(1)}%`, payback)
         + kpi("Of the hindsight maximum", k[2].value, `vs. rule-based bot: ${k[1].value}`);
@@ -1738,7 +1845,7 @@
       const yrsTxt = (v) => (v == null ? `not within ${state.life} years` : `${v.toFixed(1)} years`);
       const streamRows = [
         ["Energy trading (after wear)", money(st.energy)],
-        [`Grid services (${st.reservedMW.toFixed(1)} MW at ${CUR}${state.svc}/MW·h)`, money(st.services)],
+        [aiHourly(state) ? `Grid services (chosen hourly, ${st.reservedMW.toFixed(1)} MW held on average)` : `Grid services (${st.reservedMW.toFixed(1)} MW at ${CUR}${state.svc}/MW·h)`, money(st.services)],
         [`Capacity payments (${CUR}${state.capp}/kW·yr)`, money(st.capacity)],
         ["<b>Total per year</b>", `<b>${money(st.total)}</b>`],
       ].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");

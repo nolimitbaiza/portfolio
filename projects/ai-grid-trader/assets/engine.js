@@ -295,6 +295,240 @@ function createEngine() {
     return { moves, soc, forecast: plans[0].forecast, plans };
   }
 
+  // ---------------------------------------------------------------------------- grid services, chosen hourly
+  // Power held back for grid services can't be traded. It is paid the service price for every hour
+  // it is held, and the battery must keep enough energy, and enough room, to deliver it in either
+  // direction for as long as the market requires. For every block of hours (one hour, or the four of
+  // Germany's FCR) the agent holds back one of a few levels: none, part or all of its power, and
+  // plans its trades around that. Settings (sv):
+  //   prices        service price per MW per hour, for every hour of the year from its first hour
+  //   offset        the hour of `prices` at which the prices being traded start (a 48-hour window)
+  //   hours         energy needed per MW held, in each direction (the market's required duration)
+  //   block         hours per block
+  //   gate          hours before a day starts when all its blocks are committed (day-ahead markets);
+  //                 0: each block is decided as it starts (real-time markets)
+  //   availability  share of the hours held that is paid (the rest: outages, failed tests)
+  //   days          the service-price forecast: the same hour's average over this many past days
+  //   fallback      the forecast before there is any history
+  //   fixed         hold this level (an index into serviceLevels) every hour instead of choosing
+  //   oracle        plan on the actual service prices (a diagnostic: what the forecast costs)
+  const svcSettings = (o, offset) => (o && o.prices
+    ? { hours: 0.5, block: 1, gate: 0, availability: 0.95, days: 7, fallback: 0, fixed: null, oracle: false, ...o, offset: offset || 0 } : null);
+
+  // The grid service each real market's battery sells, and its rules: energy needed per MW held, in
+  // each direction (hours); hours per block; when blocks are committed (gate: hours before the day).
+  const SERVICE_RULES = {
+    caiso: { hours: 1, block: 1, gate: 14 },     // regulation, day-ahead: 60 minutes of energy; bids close 10:00 the day before
+    ercot: { hours: 0.5, block: 1, gate: 14 },   // regulation: 30 minutes (NPRR 1282); day-ahead market closes 10:00
+    de: { hours: 0.25, block: 4, gate: 16 },     // FCR: 15 minutes; auctioned at 08:00 the day before, in 4-hour blocks
+    sa: { hours: 1 / 6, block: 1, gate: 0 },     // contingency FCAS: up to 10 minutes; co-optimised in real time
+    other: { hours: 0.5, block: 1, gate: 0 },    // simulated markets and uploads
+  };
+
+  // An hourly series in assets/data (services-<market>.js): base64 of little-endian float32.
+  function decodeSeries(info) {
+    const bin = atob(info.data), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Float32Array(bytes.buffer);
+  }
+
+  // The levels a battery can hold back: whole charge-grid steps of power, at most five levels, each
+  // with the charge window that leaves enough energy and room to deliver it.
+  function serviceLevels(g, sv) {
+    const n = g.J <= 6 ? g.J : 4, out = [];
+    for (let i = 0; i <= n; i++) {
+      const rho = Math.round((i * g.J) / n);
+      if (out.length && out[out.length - 1].rho === rho) continue;
+      const need = Math.ceil(rho * sv.hours * STEPS_PER_HOUR - 1e-9);   // grid steps of energy each way
+      if (g.lo + need > g.hi - need) break;
+      out.push({ rho, J: g.J - rho, lo: g.lo + need, hi: g.hi - need, mw: (rho * g.delta) / DT });
+    }
+    return out;
+  }
+
+  // Forecast of the service price for absolute hour `h`, made at absolute hour `now`: the same hour's
+  // average over the past `days` days. Day-ahead markets already know today's prices.
+  function svcForecast(sv, now, h) {
+    if (sv.oracle) return sv.prices[h];
+    const day = Math.floor(now / 24) + (sv.gate > 0 ? 1 : 0), hod = h % 24;
+    let sum = 0, n = 0;
+    for (let d = 1; d <= sv.days; d++) {
+      const k = (day - d) * 24 + hod;
+      if (k < 0) break;
+      sum += sv.prices[k]; n++;
+    }
+    return n ? sum / n : sv.fallback;
+  }
+
+  // The blocks of hours h0..h1 (relative to the prices being traded): where each starts (in steps from
+  // h0), which levels are allowed (only the committed one, once a block is committed) and what each
+  // level would earn there at `price(hour)`.
+  function servicePlan(sv, levels, h0, h1, committed, price) {
+    const L = levels.length, every = sv.fixed != null ? [Math.min(sv.fixed, L - 1)] : levels.map((_, k) => k);
+    const starts = [], allowed = [], rev = [];
+    for (let h = h0; h < h1;) {
+      const z = Math.min(h1, h + sv.block - ((sv.offset + h) % sv.block));
+      starts.push((h - h0) * STEPS_PER_HOUR);
+      const c = committed ? committed[h] : -1;
+      allowed.push(c >= 0 ? [c] : every);
+      let p = 0;
+      for (let hh = h; hh < z; hh++) p += price(hh);
+      for (let k = 0; k < L; k++) rev.push(levels[k].mw * p * sv.availability);
+      h = z;
+    }
+    return { starts, allowed, rev, L };
+  }
+
+  // Working buffers, reused like solve()'s.
+  const sbuf = { W: 0, J: 0, A: null, B: null, rc: null, rd: null, pol: new Int8Array(0), values: new Float64Array(0), choice: new Int8Array(0) };
+  function svcBuffers(W, J) {
+    if (sbuf.W !== W || sbuf.J !== J) {
+      Object.assign(sbuf, { W, J, A: new Float64Array(W), B: new Float64Array(W), rc: new Float64Array(J + 1), rd: new Float64Array(J + 1) });
+    }
+    return sbuf;
+  }
+
+  // Backward induction through one block at level `lv`, from the values at its end. With `keep`, the
+  // block's decisions are written to sbuf.pol. Returns the values at its start (a work buffer).
+  function blockBackup(prices, free, from, to, lv, Vend, b, g, eta, wear, keep) {
+    const W = g.S * 3, buf = svcBuffers(W, g.J);
+    if (keep && buf.pol.length < (to - from) * W) buf.pol = new Int8Array((to - from) * W);
+    let X = buf.A, Y = buf.B;
+    X.set(Vend);
+    for (let t = to - 1; t >= from; t--) {
+      const p = prices[t], f = free ? free[t] : 0;
+      for (let j = 1; j <= lv.J; j++) {
+        const e = j * g.delta;
+        buf.rc[j] = -chargeCost(p, e / eta, f) - e * wear;
+        buf.rd[j] = p * e * eta - e * wear;
+      }
+      backup(X, Y, buf.rc, buf.rd, lv.lo, lv.hi, lv.J, b.frag, buf.pol, keep ? (t - from) * W : -1);
+      const tmp = X; X = Y; Y = tmp;
+    }
+    return X;
+  }
+
+  // The best plan over blocks: for each block start and (charge level, mode), the value of the best
+  // level to hold and what follows. Keeps only those values and choices; a block's trades are
+  // recomputed for the chosen level as the plan is followed (rolloutServices), which keeps a year of
+  // hindsight to a few megabytes. Same end rules as solve().
+  function solveServices(prices, b, g, levels, plan, terminalPrice, softEnd, free) {
+    const T = prices.length, W = g.S * 3, nb = plan.starts.length, L = plan.L;
+    const eta = Math.sqrt(b.eff / 100), wear = b.wear / (2 * b.cap);
+    const big = (nb + 1) * W > 1 << 18;                       // a year of hindsight: its own arrays
+    if (!big && sbuf.values.length < (nb + 1) * W) { sbuf.values = new Float64Array((nb + 1) * W); sbuf.choice = new Int8Array(nb * W); }
+    const values = big ? new Float64Array((nb + 1) * W) : sbuf.values, choice = big ? new Int8Array(nb * W) : sbuf.choice;
+    const end = values.subarray(nb * W, (nb + 1) * W);
+    end.fill(NEG);
+    for (let s = softEnd ? g.lo : Math.max(g.lo, g.s0); s <= g.hi; s++) {
+      end[s * 3] = end[s * 3 + 1] = end[s * 3 + 2] = (s - g.s0) * g.delta * terminalPrice;
+    }
+    for (let i = nb - 1; i >= 0; i--) {
+      const from = plan.starts[i], to = i + 1 < nb ? plan.starts[i + 1] : T;
+      const Vend = values.subarray((i + 1) * W, (i + 2) * W), V = values.subarray(i * W, (i + 1) * W);
+      V.fill(NEG);
+      choice.fill(-1, i * W, (i + 1) * W);
+      for (const k of plan.allowed[i]) {
+        const X = blockBackup(prices, free, from, to, levels[k], Vend, b, g, eta, wear, false);
+        const r = plan.rev[i * L + k];
+        for (let x = 0; x < W; x++) {
+          if (X[x] <= NEG / 2) continue;
+          if (X[x] + r > V[x]) { V[x] = X[x] + r; choice[i * W + x] = k; }
+        }
+      }
+    }
+    return { values, choice, starts: plan.starts, nb, T, W, eta, wear };
+  }
+
+  // Follows a plan from (s, m) for `steps` steps: writes the moves and charge levels (from index 0)
+  // and the level held in each block reached (lv). Returns the state at the end.
+  function rolloutServices(sol, prices, b, g, levels, free, s, m, steps, moves, soc, lv) {
+    const { starts, nb, T, W } = sol;
+    for (let i = 0; i < nb && starts[i] < steps; i++) {
+      const from = starts[i], to = i + 1 < nb ? starts[i + 1] : T;
+      const k = sol.choice[i * W + s * 3 + m];
+      if (k < 0) throw new Error("grid services: no feasible plan");
+      lv[i] = k;
+      blockBackup(prices, free, from, to, levels[k], sol.values.subarray((i + 1) * W, (i + 2) * W), b, g, sol.eta, sol.wear, true);
+      for (let t = from; t < Math.min(to, steps); t++) {
+        const j = sbuf.pol[(t - from) * W + s * 3 + m];
+        s += j;
+        m = j > 0 ? CHARGE : j < 0 ? DISCHARGE : IDLE;
+        moves[t] = j * g.delta;
+        soc[t] = s * g.delta;
+      }
+    }
+    return { s, m };
+  }
+
+  // Perfect hindsight with grid services: every block free, actual energy and service prices.
+  function servicesHindsight(prices, b, g, sv, meanP, free) {
+    const T = prices.length, H = T / STEPS_PER_HOUR, levels = serviceLevels(g, sv);
+    const plan = servicePlan(sv, levels, 0, H, null, (h) => sv.prices[sv.offset + h]);
+    const sol = solveServices(prices, b, g, levels, plan, meanP, false, free);
+    const moves = new Float64Array(T), soc = new Float64Array(T), lv = new Int8Array(plan.starts.length);
+    rolloutServices(sol, prices, b, g, levels, free, g.s0, IDLE, T, moves, soc, lv);
+    return { moves, soc, reserve: reserveByHour(plan, lv, levels, H, 0), levels };
+  }
+
+  function reserveByHour(plan, lv, levels, H, h0) {
+    const out = new Float64Array(H);
+    for (let i = 0; i < plan.starts.length; i++) {
+      const a = h0 + plan.starts[i] / STEPS_PER_HOUR, z = i + 1 < plan.starts.length ? h0 + plan.starts[i + 1] / STEPS_PER_HOUR : H;
+      for (let h = a; h < z; h++) out[h] = levels[lv[i]].mw;
+    }
+    return out;
+  }
+
+  // The agent with grid services: re-plans every hour on the latest forecasts of energy and service
+  // prices, and executes the next hour. A block's level, once committed, is kept: day-ahead markets
+  // commit all of the next day's blocks `gate` hours before it starts, real-time markets each block
+  // as it starts. planFor(from, length): the energy-price forecast. o.lookahead: hours each plan
+  // covers, extended at a gate to the end of the next day (null: to the end of the prices, where the
+  // plan must end at least as full as it started). o.terminal: the price leftover energy is valued
+  // at (default: the forecast's average). With o.keepPlans, every hourly plan is kept.
+  function servicesAgent(prices, b, g, sv, planFor, o) {
+    const { lookahead = null, keepPlans = false, free = null, terminal = null, onProgress = null } = o || {};
+    const T = prices.length, H = T / STEPS_PER_HOUR, levels = serviceLevels(g, sv);
+    const committed = new Int8Array(H).fill(-1);
+    const moves = new Float64Array(T), soc = new Float64Array(T), reserve = new Float64Array(H);
+    const plans = keepPlans ? [] : null;
+    let pm = null, ps = null;
+    let s = g.s0, m = IDLE;
+    for (let h = 0; h < H; h++) {
+      const now = sv.offset + h, hod = now % 24, dayEnd = h - hod + 24;
+      let commitTo = h;                                      // hours up to here get committed now
+      if (committed[h] < 0) commitTo = sv.gate > 0 ? dayEnd : h + sv.block - (now % sv.block);
+      if (sv.gate > 0 && hod === 24 - sv.gate) commitTo = dayEnd + 24;
+      commitTo = Math.min(H, commitTo);
+      const h1 = lookahead == null ? H : Math.min(H, Math.max(h + lookahead, commitTo));
+      const from = h * STEPS_PER_HOUR, len = (h1 - h) * STEPS_PER_HOUR;
+      const f = planFor(from, len);
+      const plan = servicePlan(sv, levels, h, h1, committed, (hh) => svcForecast(sv, now, sv.offset + hh));
+      const fr = free ? free.subarray(from, from + len) : null;
+      const meanF = terminal == null ? mean(f) : terminal;
+      let sol = solveServices(f, b, g, levels, plan, meanF, h1 < H, fr);
+      if (sol.choice[s * 3 + m] < 0) sol = solveServices(f, b, g, levels, plan, meanF, true, fr);
+      const steps = keepPlans ? len : Math.max(STEPS_PER_HOUR, (commitTo - h) * STEPS_PER_HOUR);
+      if (keepPlans || !pm || pm.length < steps) { pm = new Float64Array(steps); ps = new Float64Array(steps); }
+      const lv = new Int8Array(plan.starts.length);
+      rolloutServices(sol, f, b, g, levels, fr, s, m, steps, pm, ps, lv);
+      const planned = reserveByHour(plan, lv, levels, h1 - h, 0);
+      for (let i = 0; i < plan.starts.length; i++) {
+        const a = h + plan.starts[i] / STEPS_PER_HOUR, z = i + 1 < plan.starts.length ? h + plan.starts[i + 1] / STEPS_PER_HOUR : h1;
+        for (let hh = a; hh < Math.min(z, commitTo); hh++) if (committed[hh] < 0) committed[hh] = lv[i];
+      }
+      for (let k = 0; k < STEPS_PER_HOUR; k++) { moves[from + k] = pm[k]; soc[from + k] = ps[k]; }
+      const last = pm[STEPS_PER_HOUR - 1];
+      s = Math.round(ps[STEPS_PER_HOUR - 1] / g.delta);
+      m = last > 1e-9 ? CHARGE : last < -1e-9 ? DISCHARGE : IDLE;
+      reserve[h] = levels[committed[h]].mw;
+      if (plans) plans.push({ tau: from, forecast: f, moves: pm, reserve: planned });
+      if (onProgress && h % 24 === 0) onProgress(h / H);
+    }
+    return { moves, soc, reserve, levels, plans, forecast: plans ? plans[0].forecast : null };
+  }
+
   // ---------------------------------------------------------------------------- benchmark bot
   // Buys when the price dips below its 3-hour average, sells when above. No wear model, no foresight.
   function runBot(prices, g, lookback = 12) {
@@ -318,8 +552,10 @@ function createEngine() {
   }
 
   // ---------------------------------------------------------------------------- shared ledger
-  // Cash, wear, cycles and trade runs, scored identically for every strategy.
-  function settle(prices, run, b, g, meanP, free) {
+  // Cash, wear, cycles and trade runs, scored identically for every strategy. With grid services
+  // (sv and run.reserve, MW held each hour), also what holding that power earned at the actual
+  // service prices; `net` stays the trading result and `total` adds the services.
+  function settle(prices, run, b, g, meanP, free, sv) {
     const T = prices.length;
     const eta = Math.sqrt(b.eff / 100);
     const wearPerMWh = b.wear / (2 * b.cap);
@@ -354,9 +590,18 @@ function createEngine() {
     cum[T - 1] += inventory;
     stepNet[T - 1] += inventory;
     const revenue = cash + inventory;
+    let services = 0, svcHourly = null;
+    if (sv && run.reserve) {
+      svcHourly = new Float64Array(run.reserve.length);
+      for (let h = 0; h < run.reserve.length; h++) {
+        svcHourly[h] = run.reserve[h] * sv.prices[sv.offset + h] * sv.availability;
+        services += svcHourly[h];
+      }
+    }
     return {
       moves: run.moves, soc: run.soc, modes, cum, cumCycles, stepNet, revenue, wear, net: revenue - wear, runs,
       cycles: throughput / (2 * b.cap), freeUsed, solarMWh, solarValue,
+      reserve: run.reserve || null, services, svcHourly, total: revenue - wear + services,
       socPct: Array.from(run.soc, (v) => (v / b.cap) * 100),
     };
   }
@@ -422,25 +667,37 @@ function createEngine() {
 
   // ---------------------------------------------------------------------------- one 48h window
   // opts: { mode: "forecast" | "hindsight", fe: forecast error %, seed, free (clipped solar per step),
-  //         forecast(from, length): a trained model's forecast for this window (else the simulated one) }
+  //         forecast(from, length): a trained model's forecast for this window (else the simulated one),
+  //         services: grid services chosen hourly (see svcSettings; offset: the window's first hour
+  //         in services.prices), bot: the rule-based bot's battery, if different }
   function runWindow(prices, b, opts) {
     const g = socGrid(b);
     const meanP = mean(prices);
     const free = opts.free || null;
-    const hind = settle(prices, hindsightAgent(prices, b, g, meanP, free), b, g, meanP, free);
+    const sv = svcSettings(opts.services, opts.services && opts.services.offset);
+    const hind = settle(prices, sv ? servicesHindsight(prices, b, g, sv, meanP, free) : hindsightAgent(prices, b, g, meanP, free),
+                        b, g, meanP, free, sv);
     const model = typeof opts.forecast === "function" ? opts.forecast : null;
     const useForecast = opts.mode === "forecast" && (model || opts.fe > 0);
     let ai = hind, forecast = null, plans = null;
     if (useForecast) {
-      const run = forecastAgent(prices, b, g, opts.fe, opts.seed, meanP, free, model);
-      ai = settle(prices, run, b, g, meanP, free);
+      let run;
+      if (sv) {
+        const scale = std(prices) + 0.5 * Math.abs(meanP), smooth = smooth3h(prices);
+        run = servicesAgent(prices, b, g, sv, model || ((from) => forecastAt(prices, smooth, from, opts.fe, scale, meanP, opts.seed)),
+                            { keepPlans: true, free, terminal: meanP });
+      } else {
+        run = forecastAgent(prices, b, g, opts.fe, opts.seed, meanP, free, model);
+      }
+      ai = settle(prices, run, b, g, meanP, free, sv);
       forecast = run.forecast;
       plans = run.plans;
     } else {
-      plans = [{ tau: 0, forecast: prices, moves: hind.moves }];
+      plans = [{ tau: 0, forecast: prices, moves: hind.moves, reserve: hind.reserve }];
     }
-    const bot = settle(prices, runBot(prices, g), b, g, meanP, free);
-    return { g, meanP, ai, hind, bot, forecast, plans, useForecast };
+    const bb = opts.bot || b, gb = opts.bot ? socGrid(bb) : g;
+    const bot = settle(prices, runBot(prices, gb), bb, gb, meanP, free);
+    return { g, meanP, ai, hind, bot, forecast, plans, useForecast, services: sv };
   }
 
   // ---------------------------------------------------------------------------- "why this trade?"
@@ -560,6 +817,8 @@ function createEngine() {
   // opts.solar: { site, mwDC, seed } adds co-located solar whose clipped output charges the battery for free.
   // opts.model: a trained model's hourly forecasts for this year (see modelForecast), or
   // opts.forecast(from, length): the AI plans on those instead of the simulated forecasts.
+  // opts.services: grid services chosen hourly (see svcSettings): every strategy except the bot
+  // decides each block how much power to hold back for them. opts.bot: the bot's battery, if different.
   // Results are reported per calendar month; `scale` converts to 365 days if the data is shorter.
   function annual(prices, startMs, b, opts, onProgress) {
     const days = Math.floor(prices.length / STEPS_PER_DAY);
@@ -573,6 +832,7 @@ function createEngine() {
     const lookahead = Math.max(replanSteps, Math.round((opts.lookaheadHours || 24) * STEPS_PER_HOUR));
     const solar = opts.solar && opts.solar.mwDC > 0 ? solarClipping(startMs, T, opts.solar.site, opts.solar.mwDC, opts.solar.seed || 1) : null;
     const free = solar ? solar.free : null;
+    const sv = svcSettings(opts.services, 0);
 
     // Rolling-horizon operation on forecasts. Intermediate plans value leftover energy at the
     // forecast's average price; the last plan must end at least as full as the year started.
@@ -594,28 +854,44 @@ function createEngine() {
       return { moves, soc };
     }
 
-    const summarise = (run) => {
-      const r = settle(all, run, b, g, meanAll, free);
+    // The same with grid services: re-plans every hour (servicesAgent).
+    function rollingServices() {
+      const smooth = model ? null : smooth3h(all);
+      const planFor = (from, len) => {
+        if (model) return model(from, len);
+        const win = all.subarray(from, from + len), meanW = mean(win);
+        return forecastAt(win, smooth.subarray(from, from + len), 0, opts.fe, std(win) + 0.5 * Math.abs(meanW), meanW,
+                          (opts.seed || 0) + (from / STEPS_PER_HOUR) * 7919);
+      };
+      return servicesAgent(all, b, g, sv, planFor, { lookahead: Math.round(lookahead / STEPS_PER_HOUR), free,
+                           onProgress: onProgress && ((x) => onProgress(0.15 + 0.85 * x)) });
+    }
+
+    const summarise = (run, bb = b, gb = g) => {
+      const r = settle(all, run, bb, gb, meanAll, free, sv);
       const monthly = [];
       let key = null;
       for (let t = 0; t < T; t++) {
         const dt = new Date(startMs + t * STEP_MS);
         const k = dt.getUTCFullYear() * 12 + dt.getUTCMonth();
-        if (k !== key) { monthly.push({ year: dt.getUTCFullYear(), month: dt.getUTCMonth(), net: 0, cycles: 0 }); key = k; }
+        if (k !== key) { monthly.push({ year: dt.getUTCFullYear(), month: dt.getUTCMonth(), net: 0, cycles: 0, services: 0 }); key = k; }
         const cur = monthly[monthly.length - 1];
         cur.net += r.stepNet[t];
-        cur.cycles += Math.abs(run.moves[t]) / (2 * b.cap);
+        cur.cycles += Math.abs(run.moves[t]) / (2 * bb.cap);
+        if (r.svcHourly && t % STEPS_PER_HOUR === 0) cur.services += r.svcHourly[t / STEPS_PER_HOUR];
       }
       let minSoc = Infinity, maxSoc = -Infinity;
       for (let t = 0; t < T; t++) { if (run.soc[t] < minSoc) minSoc = run.soc[t]; if (run.soc[t] > maxSoc) maxSoc = run.soc[t]; }
       return { net: r.net, revenue: r.revenue, wear: r.wear, cycles: r.cycles, runs: r.runs, monthly,
-               solarMWh: r.solarMWh, solarValue: r.solarValue, minSoc, maxSoc };
+               solarMWh: r.solarMWh, solarValue: r.solarValue, minSoc, maxSoc,
+               services: r.services, total: r.total, reservedMW: r.reserve ? mean(r.reserve) : 0, reserve: r.reserve };
     };
 
-    const hind = summarise(hindsightAgent(all, b, g, meanAll, free));
+    const hind = summarise(sv ? servicesHindsight(all, b, g, sv, meanAll, free) : hindsightAgent(all, b, g, meanAll, free));
     if (onProgress) onProgress(0.15);
-    const ai = useForecast ? summarise(rolling()) : hind;
-    const bot = summarise(runBot(all, g));
+    const ai = useForecast ? summarise(sv ? rollingServices() : rolling()) : hind;
+    const bb = opts.bot || b, gb = opts.bot ? socGrid(bb) : g;
+    const bot = summarise(runBot(all, gb), bb, gb);
     if (onProgress) onProgress(1);
     return { days, scale: 365 / days, useForecast, ai, hind, bot,
              solar: solar ? { producedMWh: solar.producedMWh, clippedMWh: solar.clippedMWh, inverterMW: solar.inverterMW } : null };
@@ -707,6 +983,7 @@ function createEngine() {
     mean, std, parseNaive, fmtNaive, todayMs, mulberry32, gaussian,
     generateMarket, socGrid, solve, rollout, hindsightAgent, smooth3h, forecastAt, decodeForecast, modelForecast, forecastAgent,
     runBot, settle, runWindow, annual, parseDate, parseUpload,
+    SERVICE_RULES, decodeSeries, svcSettings, serviceLevels, svcForecast, servicePlan, solveServices, rolloutServices, servicesHindsight, servicesAgent,
     SOLAR_SITES, DC_AC_RATIO, solarProfile, solarClipping, explainTrade, lifetime,
   };
 }

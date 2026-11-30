@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Grid Trader case study · Baizak Isaev</title>
-  <meta name="description" content="How AI Grid Trader decides when a grid battery should trade: a Markov decision process solved with dynamic programming, battery wear as a cost, hourly re-planning on a price forecast trained on past prices, and results on a full year of real 2025 prices.">
+  <meta name="description" content="How AI Grid Trader decides when a grid battery should trade: a Markov decision process solved with dynamic programming, battery wear as a cost, hourly re-planning on a price forecast trained on past prices, grid services chosen hour by hour, and results on a full year of real 2025 prices.">
   <meta name="author" content="Baizak Isaev">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Baizak Isaev">
@@ -14,7 +14,7 @@
   <meta property="og:image" content="https://baizakisaev.com/assets/og-case-study.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="AI Grid Trader case study: teaching a grid battery when not to trade. €2.48M on a year of German prices, 93% of the hindsight maximum on a trained forecast, while a rule-based bot lost €0.55M.">
+  <meta property="og:image:alt" content="AI Grid Trader case study: teaching a grid battery when not to trade. €3.69M a year on German prices from trading and grid services, 84% of the hindsight maximum on a trained forecast, €3.61M more than a rule-based bot.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://baizakisaev.com/ai-grid-trader-case-study">
   <link rel="manifest" href="manifest.webmanifest">
@@ -115,11 +115,12 @@
           <div><dt>What</dt><dd>An AI agent that decides every 15 minutes whether a 100 MWh grid battery should buy,
             sell or hold, tested on a full year of real 2025 prices in California, Texas, Germany and South Australia.</dd></div>
           <div><dt>How</dt><dd>A Markov decision process solved exactly with dynamic programming. It re-plans every hour
-            on a 24-hour price forecast from a model trained only on earlier prices, and charges itself for
-            battery wear.</dd></div>
-          <div><dt>Result</dt><dd><strong>93–95%</strong> of the perfect-hindsight maximum where prices follow a
-            daily pattern (California, Germany), <strong>61–65%</strong> where money comes from spikes (Texas, South
-            Australia). In Germany it earned <strong>€2.48M</strong> in a year, where a rule-based bot lost €0.55M.</dd></div>
+            on a 24-hour price forecast from a model trained only on earlier prices, decides each hour how much
+            power to hold back for grid services, and charges itself for battery wear.</dd></div>
+          <div><dt>Result</dt><dd>Counting trading and grid services, <strong>84–94%</strong> of the perfect-hindsight
+            maximum where prices follow a daily pattern (Germany, California), <strong>58–65%</strong> where money
+            comes from spikes (Texas, South Australia). In Germany it earned <strong>€3.69M</strong> in a year,
+            €3.61M more than a rule-based bot.</dd></div>
           <div><dt>My role</dt><dd>Built alone, end to end: the model, the price forecasting, the Python data
             pipelines, the browser app, automated tests and deployment.</dd></div>
         </dl>
@@ -162,16 +163,16 @@
            together with docs/methodology.md, README.md and the portfolio's home page. -->
       <section class="cs-results-strip" aria-label="Headline results" data-stagger>
         <div class="cs-stat">
-          <p class="cs-stat-value">€2.48M</p>
-          <p class="cs-stat-label">earned trading on a year of German prices, after battery wear</p>
+          <p class="cs-stat-value">€3.69M</p>
+          <p class="cs-stat-label">earned in a year on German prices from trading and grid services, after battery wear</p>
         </div>
         <div class="cs-stat">
-          <p class="cs-stat-value">93%</p>
-          <p class="cs-stat-label">of the perfect-hindsight maximum, planning on a forecast trained on past prices</p>
+          <p class="cs-stat-value">84%</p>
+          <p class="cs-stat-label">of the perfect-hindsight maximum, planning on forecasts trained on past prices</p>
         </div>
         <div class="cs-stat">
-          <p class="cs-stat-value cs-neg">−€0.55M</p>
-          <p class="cs-stat-label">what a rule-based bot made on the same prices</p>
+          <p class="cs-stat-value">+€3.61M</p>
+          <p class="cs-stat-label">more than a rule-based bot on the same prices and battery</p>
         </div>
       </section>
 
@@ -239,10 +240,18 @@
             height of the sun. It is retrained every month on everything known before that month, so every forecast
             in the results is out of sample. A test rewrites the future and checks the forecast doesn't change.</p>
 
+          <h3>Trade, or stand by for the grid</h3>
+          <p>The same megawatt can also be sold to the grid operator as a frequency service: paid per MW per hour
+            just to stand ready to push or pull power. Every hour the agent decides how much power to hold back for
+            that, from none to all 25 MW, against forecasts of both energy and service prices. Power held back can't
+            be traded, and the battery keeps enough energy and room to deliver it for as long as each market
+            requires: an hour in California, 15 minutes for Germany's FCR. Where services are bought the day before,
+            the agent commits the next day's power that morning, before it knows the next day's energy prices.</p>
+
           <h3>Two honest benchmarks</h3>
           <dl class="facts cs-facts">
-            <div class="fact"><dt>Floor</dt><dd>Rule-based bot<span>Buys below its 3-hour average, sells above it.</span></dd></div>
-            <div class="fact"><dt>Ceiling</dt><dd>Perfect hindsight<span>One optimisation over the whole year on actual prices.</span></dd></div>
+            <div class="fact"><dt>Floor</dt><dd>Rule-based bot<span>Buys below its 3-hour average, sells above it, and holds a fixed 20% of its power for grid services (none in South Australia).</span></dd></div>
+            <div class="fact"><dt>Ceiling</dt><dd>Perfect hindsight<span>One optimisation over the whole year on actual prices, choosing trades and grid services together.</span></dd></div>
           </dl>
           <p>All three strategies use the same accounting, on a full calendar year of real 2025 prices in 15-minute
             steps: CAISO SP15 (California), the ERCOT Hub Average real-time price (Texas), Germany-Luxembourg
@@ -258,37 +267,65 @@
         </div>
         <div class="cs-body" data-reveal style="--i:1">
           <p>A full year per market: 8,760 hourly re-plans over 35,040 intervals, with the default
-            100 MWh / 25 MW battery, planning on the trained forecast.</p>
+            100 MWh / 25 MW battery, planning on the trained forecast. Every figure counts trading and grid
+            services, after battery wear.</p>
 
-          <p class="cs-table-title" id="t-year">Energy trading over 2025, after battery wear</p>
+          <p class="cs-table-title" id="t-year">Trading and grid services over 2025, after battery wear</p>
           <div class="cs-table-wrap" role="region" aria-labelledby="t-year" tabindex="0">
             <table class="cs-table" aria-labelledby="t-year">
               <thead>
-                <tr><th scope="col">Market</th><th scope="col">AI agent</th><th scope="col">Of hindsight max</th><th scope="col">Rule-based bot</th><th scope="col">ROI, trading only</th></tr>
+                <tr><th scope="col">Market</th><th scope="col">AI agent</th><th scope="col">Grid services <span class="cs-note">part of it</span></th><th scope="col">Of hindsight max</th><th scope="col">Rule-based bot</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row">California</th><td>$0.87M</td><td>95%</td><td class="cs-neg">−$0.36M</td><td>4.4%</td></tr>
-                <tr><th scope="row">Texas</th><td>$0.73M</td><td>61%</td><td class="cs-neg">−$0.09M</td><td>3.7%</td></tr>
-                <tr><th scope="row">Germany</th><td>€2.48M</td><td>93%</td><td class="cs-neg">−€0.55M</td><td>12.1%</td></tr>
-                <tr><th scope="row">South Australia</th><td>A$5.70M</td><td>65%</td><td>+A$1.33M</td><td>14.8%</td></tr>
+                <tr><th scope="row">California</th><td>$1.62M</td><td>$1.35M</td><td>94%</td><td class="cs-neg">−$0.05M</td></tr>
+                <tr><th scope="row">Texas</th><td>$1.06M</td><td>$0.88M</td><td>58%</td><td>+$0.10M</td></tr>
+                <tr><th scope="row">Germany</th><td>€3.69M</td><td>€2.51M</td><td>84%</td><td>+€0.08M</td></tr>
+                <tr><th scope="row">South Australia</th><td>A$5.91M</td><td>A$0.39M</td><td>65%</td><td>+A$1.33M</td></tr>
               </tbody>
             </table>
           </div>
 
-          <p class="cs-table-title" id="t-life">Over a 15-year life, with grid services, real wear and cell replacements</p>
+          <p class="cs-table-title" id="t-life">Over a 15-year life, with capacity payments, real wear and cell replacements</p>
           <div class="cs-table-wrap" role="region" aria-labelledby="t-life" tabindex="0">
             <table class="cs-table" aria-labelledby="t-life">
               <thead>
                 <tr><th scope="col">Market</th><th scope="col">Revenue per year</th><th scope="col">Lifetime value (NPV)</th><th scope="col">IRR</th><th scope="col">Payback</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$2.67M</td><td class="cs-neg">−$0.8M</td><td>7.3%</td><td>8.5 years</td></tr>
-                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$0.93M</td><td class="cs-neg">−$15.7M</td><td class="cs-neg">−12.8%</td><td>Not within 15 years</td></tr>
-                <tr><th scope="row">Germany</th><td>€3.12M</td><td>+€2.0M</td><td>9.6%</td><td>7.5 years</td></tr>
-                <tr><th scope="row">South Australia</th><td>A$5.70M</td><td>+A$1.8M</td><td>8.8%</td><td>7.8 years</td></tr>
+                <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$3.12M</td><td>+$3.6M</td><td>10.9%</td><td>7.2 years</td></tr>
+                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$1.06M</td><td class="cs-neg">−$14.0M</td><td class="cs-neg">−7.7%</td><td>Not within 15 years</td></tr>
+                <tr><th scope="row">Germany</th><td>€3.69M</td><td>+€7.5M</td><td>13.8%</td><td>6.1 years</td></tr>
+                <tr><th scope="row">South Australia</th><td>A$5.91M</td><td>+A$3.8M</td><td>9.6%</td><td>7.4 years</td></tr>
               </tbody>
             </table>
           </div>
+
+          <h3 id="services">Grid services: decide every hour, not once</h3>
+          <p>The demo used to hold back a fixed 20% of the power for grid services all year. Choosing every hour
+            beat every fixed share in all four markets in 2025, even the best one picked knowing how 2025 turned
+            out: by 5 to 6 points in California, Texas and Germany, and 2 in South Australia. Germany's agent held
+            all its power in 78% of hours and none in 11%, and held less on days with a wide price spread.</p>
+          <p class="cs-table-title" id="t-services">Share of the hindsight maximum in 2025, trading and grid services</p>
+          <div class="cs-table-wrap" role="region" aria-labelledby="t-services" tabindex="0">
+            <table class="cs-table" aria-labelledby="t-services">
+              <thead>
+                <tr><th scope="col">Market</th><th scope="col">Fixed 20% <span class="cs-note">old demo</span></th><th scope="col">Best fixed <span class="cs-note">in hindsight</span></th><th scope="col">Every hour <span class="cs-note">forecast</span></th><th scope="col">Every hour <span class="cs-note">actual prices</span></th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">California</th><td>68%</td><td>89%</td><td>94%</td><td>94%</td></tr>
+                <tr><th scope="row">Texas</th><td>51%</td><td>52%</td><td>58%</td><td>60%</td></tr>
+                <tr><th scope="row">Germany</th><td>71%</td><td>78%</td><td>84%</td><td>85%</td></tr>
+                <tr><th scope="row">South Australia</th><td>63%</td><td>63%</td><td>65%</td><td>59%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Two results I didn't expect. In Texas in 2024, the year the settings were chosen on, simply holding
+            everything for regulation all year did half a point better than choosing hourly. And in South Australia,
+            planning on the actual service prices did worse than a plain weekly average (59% against 65%): service
+            and energy prices spike together there, so seeing the service spike coming but not the energy spike sends
+            the power into services exactly when trading would have paid more. A forecast is only as good as the
+            whole plan it feeds. The market rules, the 2024 validation and the limits are in the
+            <a href="https://github.com/nolimitbaiza/ai-grid-trader/tree/main/grid-services" target="_blank" rel="noopener">grid-services write-up<span class="sr-only"> (opens in a new tab)</span></a>.</p>
 
           <h3 id="forecast">The most accurate forecast isn't the most profitable</h3>
           <p>I trained three forecasters and let the agent trade a full year on each, in 2024 and again in 2025.
@@ -297,7 +334,7 @@
             trees' forecasts are flatter: in Germany their daily price range is under 60% of the real one, against
             75% for LASSO, and a battery earns from exactly that range. So forecasts are judged here by what they
             earn, and the demo uses LASSO.</p>
-          <p class="cs-table-title" id="t-forecast">Share of the hindsight maximum in 2025, by the forecast the agent plans on</p>
+          <p class="cs-table-title" id="t-forecast">Share of the hindsight maximum from trading alone in 2025, by the forecast the agent plans on</p>
           <div class="cs-table-wrap" role="region" aria-labelledby="t-forecast" tabindex="0">
             <table class="cs-table" aria-labelledby="t-forecast">
               <thead>
@@ -322,7 +359,7 @@
             policy straight from price history. I trained one (fitted Q-iteration, with LightGBM as the Q-function)
             on the same information, battery and books as the DP agent, on the years before 2025, and tested it on
             2025 with three random seeds.</p>
-          <p class="cs-table-title" id="t-rl">Share of the hindsight maximum in 2025: solved vs. learned</p>
+          <p class="cs-table-title" id="t-rl">Share of the hindsight maximum from trading alone in 2025: solved vs. learned</p>
           <div class="cs-table-wrap" role="region" aria-labelledby="t-rl" tabindex="0">
             <table class="cs-table" aria-labelledby="t-rl">
               <thead>
@@ -347,19 +384,21 @@
 
           <h3>What I took away</h3>
           <ul class="cs-list">
-            <li><strong>Where prices follow a daily pattern, a learned forecast is enough.</strong> The agent captures
-              95% of the hindsight maximum in California and 93% in Germany. Where money comes from spikes, it's
-              61–65%, and that gap is what a better forecast is worth.</li>
+            <li><strong>Where prices follow a daily pattern, a learned forecast is enough.</strong> Trading alone, the
+              agent captures 95% of the hindsight maximum in California and 93% in Germany. Where money comes from
+              spikes, it's 61–65%, and that gap is what a better forecast is worth.</li>
+            <li><strong>Decide the split every hour.</strong> Choosing hour by hour how much power to hold for grid
+              services beat every fixed share, and lifted Germany's year from €3.11M to €3.69M.</li>
             <li><strong>Judge a forecast by what it earns.</strong> The forecast with the lowest error wasn't the most
               profitable, so the model was chosen by trading on it, not by its error.</li>
             <li><strong>Use the model you have.</strong> When the battery's physics are known, exact optimisation on a
               forecast beat a reinforcement-learning agent trained on the same data in all four markets.</li>
-            <li><strong>Knowing when not to trade is the edge.</strong> The rule-based bot loses money over a year in
-              California, Texas and Germany, and over the project's life in all four markets, mostly by cycling on spreads
-              that don't pay for the wear.</li>
-            <li><strong>The market matters more than the algorithm.</strong> The same battery pays back in under 8 years
-              in Germany and South Australia, doesn't cover its cost of capital in California, and never pays back in
-              Texas at 2025 prices, even with the tax credit.</li>
+            <li><strong>Knowing when not to trade is the edge.</strong> The rule-based bot's trading loses money over a
+              year in California, Texas and Germany, which its grid-services income barely covers, and it loses money
+              over the project's life in all four markets, mostly by cycling on spreads that don't pay for the wear.</li>
+            <li><strong>The market matters more than the algorithm.</strong> The same battery pays back in 6 to 7½ years
+              in Germany, California and South Australia, and never in Texas at 2025 prices, even with the tax
+              credit.</li>
             <li><strong>Wear pricing is visible.</strong> Drag the demo's wear cost to zero and the agent starts
               micro-cycling straight away.</li>
           </ul>
@@ -417,8 +456,9 @@
               and South Australia.</li>
             <li><strong>Physics-based degradation.</strong> Wear is a flat cost per cycle. Making it depend on depth of
               discharge, state of charge and temperature would change which cycles are worth taking.</li>
-            <li><strong>Co-optimising grid services.</strong> Power for frequency services is reserved up front. Deciding
-              hour by hour whether a megawatt earns more in trading or in services should lift revenue.</li>
+            <li><strong>Delivering grid services, not just standing by.</strong> The agent is paid for holding power back
+              but never called on to deliver it. Modelling the energy actually delivered, its wear and California's
+              mileage payments, and splitting power across several services, would tighten the services numbers.</li>
             <li><strong>Financing and taxes.</strong> The lifetime model leaves out debt, taxes and residual value, which a
               real investment case needs.</li>
           </ol>
@@ -621,7 +661,7 @@
 
           <h3 id="guide-compare">How it compares</h3>
           <p>A table puts the AI, perfect hindsight and the rule-based bot side by side on the same 48 hours:
-            trading revenue, battery wear, net profit, cycles used and charge and discharge runs. The
+            trading revenue, grid services, battery wear, net profit, cycles used and charge and discharge runs. The
             <strong>Profit after battery wear</strong> chart next to it shows each one's running total.</p>
 
           <h3 id="guide-year">A full year on real prices</h3>
@@ -632,21 +672,29 @@
             <li>Net revenue for the year, the gain over the bot, the share of the hindsight maximum, and annual ROI
               with payback time.</li>
             <li>Net revenue per month as bars against the hindsight maximum as a line, which shows the seasons.</li>
-            <li>A table of revenue, wear, cycles and runs per year for all three strategies.</li>
+            <li>A table of trading, grid services, wear, power held back, cycles and runs per year for all three
+              strategies.</li>
           </ul>
 
           <h3 id="guide-streams">Revenue streams</h3>
           <p>A battery can earn more than trading. This section adds up a year's income in a bar and a table, with
-            the annual ROI for all streams and for trading alone. Four sliders set it up:</p>
+            the annual ROI for all streams and for trading alone. A switch and four sliders set it up:</p>
           <dl class="cs-features">
             <div>
-              <dt>Power reserved for grid services</dt>
-              <dd>The share of power kept back for frequency services. It is paid for being available, and can't
-                be used for trading.</dd>
+              <dt>Grid services: chosen hourly or fixed share</dt>
+              <dd>Chosen hourly (the default), the AI decides every hour how much power to hold back for frequency
+                services, from forecasts of energy and service prices. With a fixed share it holds the share below
+                all year. Power held back is paid for being available, and can't be used for trading.</dd>
             </div>
             <div>
-              <dt>Grid services price</dt>
-              <dd>What frequency services pay, per MW per hour. Each real market starts at its 2025 average.</dd>
+              <dt>Fixed share for grid services</dt>
+              <dd>The share of power the rule-based bot always holds back for frequency services, and the AI too
+                with a fixed share.</dd>
+            </div>
+            <div>
+              <dt>Grid services price, average</dt>
+              <dd>What frequency services pay, per MW per hour, on average. Real markets use every hour's actual
+                2025 price, scaled to this average, which starts at the year's real one.</dd>
             </div>
             <div>
               <dt>Capacity payment</dt>
