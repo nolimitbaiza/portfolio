@@ -226,6 +226,11 @@
           <h2>Battery lifetime</h2>
           <p class="note" id="life-note"></p>
         </div>
+        <div class="seg seg-labelled" role="group" aria-label="How battery wear is modelled">
+          <span class="seg-label">Wear model</span>
+          <button type="button" data-wm="nrel" title="NREL's ageing model for large LFP cells: ageing depends on time spent charged, cycling and temperature"><span class="seg-long">NREL cell model</span><span class="seg-short">NREL</span></button>
+          <button type="button" data-wm="flat" title="A flat share of capacity per full cycle, plus a fixed share a year"><span class="seg-long">Flat per cycle</span><span class="seg-short">Flat</span></button>
+        </div>
       </div>
       <div class="kpis kpis-4" id="life-kpis"></div>
       <div class="life-charts">

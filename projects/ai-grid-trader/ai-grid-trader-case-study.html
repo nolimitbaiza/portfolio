@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Grid Trader case study · Baizak Isaev</title>
-  <meta name="description" content="How AI Grid Trader decides when a grid battery should trade: a Markov decision process solved with dynamic programming, battery wear as a cost, hourly re-planning on a price forecast trained on past prices, grid services chosen hour by hour, and results on a full year of real 2025 prices.">
+  <meta name="description" content="How AI Grid Trader decides when a grid battery should trade: a Markov decision process solved with dynamic programming, battery wear priced from NREL's cell-ageing model, hourly re-planning on a price forecast trained on past prices, grid services chosen hour by hour, and results on a full year of real 2025 prices.">
   <meta name="author" content="Baizak Isaev">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Baizak Isaev">
@@ -14,7 +14,7 @@
   <meta property="og:image" content="https://baizakisaev.com/assets/og-case-study.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="AI Grid Trader case study: teaching a grid battery when not to trade. €3.69M a year on German prices from trading and grid services, 84% of the hindsight maximum on a trained forecast, €3.61M more than a rule-based bot.">
+  <meta property="og:image:alt" content="AI Grid Trader case study: teaching a grid battery when not to trade. €3.66M a year on German prices from trading and grid services, 84% of the hindsight maximum on a trained forecast, €3.59M more than a rule-based bot.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://baizakisaev.com/ai-grid-trader-case-study">
   <link rel="manifest" href="manifest.webmanifest">
@@ -116,11 +116,11 @@
             sell or hold, tested on a full year of real 2025 prices in California, Texas, Germany and South Australia.</dd></div>
           <div><dt>How</dt><dd>A Markov decision process solved exactly with dynamic programming. It re-plans every hour
             on a 24-hour price forecast from a model trained only on earlier prices, decides each hour how much
-            power to hold back for grid services, and charges itself for battery wear.</dd></div>
+            power to hold back for grid services, and charges itself for battery wear from NREL's cell-ageing model.</dd></div>
           <div><dt>Result</dt><dd>Counting trading and grid services, <strong>84–94%</strong> of the perfect-hindsight
             maximum where prices follow a daily pattern (Germany, California), <strong>58–65%</strong> where money
-            comes from spikes (Texas, South Australia). In Germany it earned <strong>€3.69M</strong> in a year,
-            €3.61M more than a rule-based bot.</dd></div>
+            comes from spikes (Texas, South Australia). In Germany it earned <strong>€3.66M</strong> in a year,
+            €3.59M more than a rule-based bot.</dd></div>
           <div><dt>My role</dt><dd>Built alone, end to end: the model, the price forecasting, the Python data
             pipelines, the browser app, automated tests and deployment.</dd></div>
         </dl>
@@ -163,7 +163,7 @@
            together with docs/methodology.md, README.md and the portfolio's home page. -->
       <section class="cs-results-strip" aria-label="Headline results" data-stagger>
         <div class="cs-stat">
-          <p class="cs-stat-value">€3.69M</p>
+          <p class="cs-stat-value">€3.66M</p>
           <p class="cs-stat-label">earned in a year on German prices from trading and grid services, after battery wear</p>
         </div>
         <div class="cs-stat">
@@ -171,7 +171,7 @@
           <p class="cs-stat-label">of the perfect-hindsight maximum, planning on forecasts trained on past prices</p>
         </div>
         <div class="cs-stat">
-          <p class="cs-stat-value">+€3.61M</p>
+          <p class="cs-stat-value">+€3.59M</p>
           <p class="cs-stat-label">more than a rule-based bot on the same prices and battery</p>
         </div>
       </section>
@@ -223,10 +223,14 @@
             which matters when you're showing it to someone.</p>
 
           <h3>Wear is a cost, not an afterthought</h3>
-          <p>Every MWh moved is charged its share of a cycle's wear: about <strong>€400 per cycle</strong> in Germany
-            ($500 in California and Texas, A$900 in South Australia), the price of new cells for the capacity a cycle uses up.
-            A trade whose price gap doesn't beat that is simply skipped. A small penalty for starting a new charge or
-            discharge run makes the agent commit to a few clean cycles instead of chasing noise.</p>
+          <p>Battery wear comes from NREL's ageing model for grid-scale LFP cells, which I ported to JavaScript and
+            checked against NREL's own code. Cells lose capacity faster when they sit charged, when they're warm, and
+            when they cycle deeper or harder. The agent plans with two prices from that model: about
+            <strong>€350 per full cycle</strong> in Germany ($450 in California and Texas, A$800 in South Australia),
+            the price of new cells for the capacity a cycle uses up, and a charge for every 15 minutes spent charged
+            (sitting at 90% rather than 10% costs about €155 a day). A trade whose price gap doesn't beat its wear is
+            simply skipped. A small penalty for starting a new charge or discharge run makes the agent commit to a few
+            clean cycles instead of chasing noise.</p>
 
           <h3>No peeking at the future</h3>
           <ol class="cs-loop" aria-label="The hourly planning loop">
@@ -277,25 +281,25 @@
                 <tr><th scope="col">Market</th><th scope="col">AI agent</th><th scope="col">Grid services <span class="cs-note">part of it</span></th><th scope="col">Of hindsight max</th><th scope="col">Rule-based bot</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row">California</th><td>$1.62M</td><td>$1.35M</td><td>94%</td><td class="cs-neg">−$0.05M</td></tr>
-                <tr><th scope="row">Texas</th><td>$1.06M</td><td>$0.88M</td><td>58%</td><td>+$0.10M</td></tr>
-                <tr><th scope="row">Germany</th><td>€3.69M</td><td>€2.51M</td><td>84%</td><td>+€0.08M</td></tr>
-                <tr><th scope="row">South Australia</th><td>A$5.91M</td><td>A$0.39M</td><td>65%</td><td>+A$1.33M</td></tr>
+                <tr><th scope="row">California</th><td>$1.58M</td><td>$1.34M</td><td>94%</td><td class="cs-neg">−$0.08M</td></tr>
+                <tr><th scope="row">Texas</th><td>$1.04M</td><td>$0.87M</td><td>58%</td><td>+$0.07M</td></tr>
+                <tr><th scope="row">Germany</th><td>€3.66M</td><td>€2.50M</td><td>84%</td><td>+€0.07M</td></tr>
+                <tr><th scope="row">South Australia</th><td>A$5.89M</td><td>A$0.39M</td><td>65%</td><td>+A$1.29M</td></tr>
               </tbody>
             </table>
           </div>
 
-          <p class="cs-table-title" id="t-life">Over a 15-year life, with capacity payments, real wear and cell replacements</p>
+          <p class="cs-table-title" id="t-life">Over a 15-year life, with capacity payments and cell ageing from NREL's model</p>
           <div class="cs-table-wrap" role="region" aria-labelledby="t-life" tabindex="0">
             <table class="cs-table" aria-labelledby="t-life">
               <thead>
                 <tr><th scope="col">Market</th><th scope="col">Revenue per year</th><th scope="col">Lifetime value (NPV)</th><th scope="col">IRR</th><th scope="col">Payback</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$3.12M</td><td>+$3.6M</td><td>10.9%</td><td>7.2 years</td></tr>
-                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$1.06M</td><td class="cs-neg">−$14.0M</td><td class="cs-neg">−7.7%</td><td>Not within 15 years</td></tr>
-                <tr><th scope="row">Germany</th><td>€3.69M</td><td>+€7.5M</td><td>13.8%</td><td>6.1 years</td></tr>
-                <tr><th scope="row">South Australia</th><td>A$5.91M</td><td>+A$3.8M</td><td>9.6%</td><td>7.4 years</td></tr>
+                <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$3.08M</td><td>+$3.7M</td><td>11.0%</td><td>7.2 years</td></tr>
+                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$1.04M</td><td class="cs-neg">−$13.9M</td><td class="cs-neg">−7.5%</td><td>Not within 15 years</td></tr>
+                <tr><th scope="row">Germany</th><td>€3.66M</td><td>+€8.2M</td><td>14.2%</td><td>6.1 years</td></tr>
+                <tr><th scope="row">South Australia</th><td>A$5.89M</td><td>+A$5.2M</td><td>10.3%</td><td>7.3 years</td></tr>
               </tbody>
             </table>
           </div>
@@ -382,28 +386,59 @@
             Method and diagnostics are in the
             <a href="https://github.com/nolimitbaiza/ai-grid-trader/tree/main/rl" target="_blank" rel="noopener">RL write-up<span class="sr-only"> (opens in a new tab)</span></a>.</p>
 
+          <h3 id="wear">What wear really costs</h3>
+          <p>The demo used to charge a flat cost per cycle plus 1% a year of calendar fade. Swapping in NREL's
+            cell-ageing model moved a year's income by 2% or less in every market, but changed the 15-year story.
+            Calendar ageing slows as cells get older, so the agent no longer needs new cells within 15 years in any
+            market. The rule-based bot, cycling three to seven times as much, uses up 2.3 to 3.9 times as much
+            capacity in California, Texas and Germany, and needs new cells there.</p>
+          <p class="cs-table-title" id="t-wear">The agent's lifetime value (NPV) by wear model, and new cells bought in 15 years</p>
+          <div class="cs-table-wrap" role="region" aria-labelledby="t-wear" tabindex="0">
+            <table class="cs-table" aria-labelledby="t-wear">
+              <thead>
+                <tr><th scope="col">Market</th><th scope="col">Flat cost per cycle</th><th scope="col">NREL's cell model</th><th scope="col">Health at 15 years <span class="cs-note">NREL</span></th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">California</th><td>+$3.6M <span class="cs-note">none</span></td><td>+$3.7M <span class="cs-note">none</span></td><td>92%</td></tr>
+                <tr><th scope="row">Texas</th><td class="cs-neg">−$14.0M <span class="cs-note">none</span></td><td class="cs-neg">−$13.9M <span class="cs-note">none</span></td><td>93%</td></tr>
+                <tr><th scope="row">Germany</th><td>+€7.5M <span class="cs-note">one set</span></td><td>+€8.2M <span class="cs-note">none</span></td><td>88%</td></tr>
+                <tr><th scope="row">South Australia</th><td>+A$3.8M <span class="cs-note">one set</span></td><td>+A$5.2M <span class="cs-note">none</span></td><td>81%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Telling the agent what sitting charged costs changed how it behaves more than what it earns: in Texas it
+            spent half as many hours at 60% charge or more, but lifetime value moved by under 1.5% either way, because
+            no new cells are bought within 15 years. Its two simple prices land within 3% of the capacity NREL's model
+            says it really uses up in California, Texas and Germany. The model was fitted to deep cycles at 10–45 °C,
+            and its cycling term's temperature effect is an artefact of the fit. The check against NREL's code, the
+            uncertainty and the limits are in the
+            <a href="https://github.com/nolimitbaiza/ai-grid-trader/tree/main/battery-wear" target="_blank" rel="noopener">battery-wear write-up<span class="sr-only"> (opens in a new tab)</span></a>.</p>
+
           <h3>What I took away</h3>
           <ul class="cs-list">
             <li><strong>Where prices follow a daily pattern, a learned forecast is enough.</strong> Trading alone, the
               agent captures 95% of the hindsight maximum in California and 93% in Germany. Where money comes from
               spikes, it's 61–65%, and that gap is what a better forecast is worth.</li>
             <li><strong>Decide the split every hour.</strong> Choosing hour by hour how much power to hold for grid
-              services beat every fixed share, and lifted Germany's year from €3.11M to €3.69M.</li>
+              services beat every fixed share, and was worth over half a million euros a year in Germany.</li>
             <li><strong>Judge a forecast by what it earns.</strong> The forecast with the lowest error wasn't the most
               profitable, so the model was chosen by trading on it, not by its error.</li>
             <li><strong>Use the model you have.</strong> When the battery's physics are known, exact optimisation on a
               forecast beat a reinforcement-learning agent trained on the same data in all four markets.</li>
             <li><strong>Knowing when not to trade is the edge.</strong> The rule-based bot's trading loses money over a
-              year in California, Texas and Germany, which its grid-services income barely covers, and it loses money
+              year in California, Texas and Germany, which its grid-services income barely covers, if at all, and it loses money
               over the project's life in all four markets, mostly by cycling on spreads that don't pay for the wear.</li>
             <li><strong>The market matters more than the algorithm.</strong> The same battery pays back in 6 to 7½ years
               in Germany, California and South Australia, and never in Texas at 2025 prices, even with the tax
               credit.</li>
-            <li><strong>Wear pricing is visible.</strong> Drag the demo's wear cost to zero and the agent starts
-              micro-cycling straight away.</li>
+            <li><strong>Model the physics, then price it simply.</strong> A real cell-ageing model changed which
+              projects need new cells, and the agent's two linear wear prices still matched the capacity it used up.
+              Drag the demo's wear cost to zero and the agent starts micro-cycling straight away.</li>
           </ul>
-          <p class="cs-fine">8% discount rate, 2025 benchmark installed costs. Results are illustrative: forecasts are out
-            of sample, but past prices don't guarantee future revenue.</p>
+          <p class="cs-fine">8% discount rate, 2025 benchmark installed costs. The forecasting, grid-services and RL
+            comparisons were run with the flat wear cost the demo used before; with NREL's model the agent's shares move
+            by a point at most. Results are illustrative: forecasts are out of sample, but past prices don't guarantee
+            future revenue.</p>
         </div>
       </section>
 
@@ -454,8 +489,9 @@
             <li><strong>Outside information for the forecast.</strong> The model only sees past prices. Load, wind and
               solar forecasts, and the market operator's own pre-dispatch prices, should close much of the gap in Texas
               and South Australia.</li>
-            <li><strong>Physics-based degradation.</strong> Wear is a flat cost per cycle. Making it depend on depth of
-              discharge, state of charge and temperature would change which cycles are worth taking.</li>
+            <li><strong>Planning under uncertainty.</strong> The agent plans on a single forecast. Planning over a spread
+              of price scenarios (stochastic dynamic programming on quantile forecasts) would let it keep charge back
+              for spikes it can't time exactly, which is where Texas and South Australia lose most.</li>
             <li><strong>Delivering grid services, not just standing by.</strong> The agent is paid for holding power back
               but never called on to deliver it. Modelling the energy actually delivered, its wear and California's
               mileage payments, and splitting power across several services, would tighten the services numbers.</li>
@@ -621,8 +657,8 @@
             </div>
             <div>
               <dt>Wear cost per cycle</dt>
-              <dd>What one full cycle costs in lost battery life. The AI only trades when the price gap beats it;
-                at zero it trades on every small wiggle.</dd>
+              <dd>What one full cycle costs in lost battery life; it starts at what NREL's cell model implies. The AI
+                only trades when the price gap beats it; at zero it trades on every small wiggle.</dd>
             </div>
             <div>
               <dt>Forecast error</dt>
@@ -710,7 +746,8 @@
 
           <h3 id="guide-life">Battery lifetime</h3>
           <p>This turns one year into the whole project: cash flow for every year of the battery's life, with the
-            cells wearing out and new ones bought when health drops below 80%. It shows the lifetime value (NPV),
+            cells ageing as the battery was actually run, and new ones bought when health drops below 80%. It shows the
+            lifetime value (NPV),
             internal rate of return, payback time and how many times new cells are needed, each next to the bot's,
             plus charts of battery health and cumulative cash flow.</p>
           <dl class="cs-features">
@@ -723,8 +760,19 @@
               <dd>How much less future cash is worth today; it sets the NPV.</dd>
             </div>
             <div>
+              <dt>Wear model: NREL cell model or flat per cycle</dt>
+              <dd>NREL's ageing model for LFP cells (the default) ages the cells from the way each strategy actually
+                ran the battery: time spent charged, temperature, depth and rate. The AI also pays for time spent
+                charged. <em>Flat per cycle</em> is the simpler model the demo used before, for comparison.</dd>
+            </div>
+            <div>
+              <dt>Cell temperature</dt>
+              <dd>With NREL's model: the temperature the cells are kept at. Warmer cells lose capacity faster while
+                they sit, so time spent charged costs more.</dd>
+            </div>
+            <div>
               <dt>Cycle life (to 80% health)</dt>
-              <dd>How many full cycles the cells last before they hold 20% less energy.</dd>
+              <dd>With the flat model: how many full cycles the cells last before they hold 20% less energy.</dd>
             </div>
             <div>
               <dt>Cost of new cells</dt>

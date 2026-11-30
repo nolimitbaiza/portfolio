@@ -105,6 +105,112 @@ function createEngine() {
     return { delta, S, J, lo, hi, s0 };
   }
 
+  // ---------------------------------------------------------------------------- battery ageing (NREL's LFP model)
+  // How fast the cells lose capacity, from NREL's model of a large-format LFP–graphite cell (over
+  // 250 Ah, the kind grid batteries use), fitted to lab ageing tests: BLAST-Lite (Gasper, NREL;
+  // github.com/NatLabRockies/BLAST-Lite, model lfp_gr_250AhPrismatic_2019; test data doi.org/10.1016/j.est.2023.109042).
+  // Capacity lost = calendar ageing + cycling ageing:
+  //   calendar  k_cal · days^0.526: faster when warm, and when the cells sit charged (through the
+  //             graphite electrode's potential, which falls as the cell fills)
+  //   cycling   k_cyc · cycles^0.828 (equivalent full cycles): faster for deeper cycles and higher
+  //             average charge/discharge rates, and it depends on temperature too
+  // Both are updated day by day, as BLAST-Lite does (it updates at most once a day, or every full cycle).
+  // Packs age faster than single cells; NREL's rule of thumb is a 20–30% shorter life, so the fade
+  // here is PACK_FADE times the cell's. Used when b.wm === "nrel" (b.temp: cell temperature, °C).
+  const LFP = { p1: 8.37e4, p2: -5.21e3, p3: -3.56e3, pcal: 0.526, p4: 4.38e-8, p5: 1.55e-8, p6: 1.68e-7, p7: 2.19e3, p8: 1.55e5, pcyc: 0.828 };
+  const PACK_FADE = 1.25;
+  const kelvin = (c) => c + 273.15;
+  // The graphite electrode's potential (V) at a state of charge 0..1 (Safari & Delacourt 2011, as in BLAST-Lite).
+  function anodePotential(soc) {
+    const x = 8.5e-3 + soc * (0.78 - 8.5e-3);
+    return 0.6379 + 0.5416 * Math.exp(-305.5309 * x) + 0.044 * Math.tanh(-(x - 0.1958) / 0.1088)
+      - 0.1978 * Math.tanh((x - 1.0571) / 0.0854) - 0.6875 * Math.tanh((x + 0.0117) / 0.0529)
+      - 0.0175 * Math.tanh((x - 0.5692) / 0.0875);
+  }
+  const kCal = (soc, TK) => LFP.p1 * Math.exp(LFP.p2 / TK) * Math.exp((LFP.p3 * anodePotential(soc)) / TK);
+  const kCyc = (dod, crate, TK) => (LFP.p4 + LFP.p5 * dod + LFP.p6 * crate) * (Math.exp(LFP.p7 / TK) + Math.exp(-LFP.p8 / TK));
+  // BLAST-Lite's power-law state, y = k·x^p updated in steps: the change in y over dx.
+  function powerStep(y, dx, k, p) {
+    if (!(dx > 0) || !(k > 0)) return 0;
+    return y === 0 ? k * Math.pow(dx, p) : k * p * Math.pow(y / k, (p - 1) / p) * dx;
+  }
+
+  // Each day's stressors from a charge path (MWh after each 15-minute step, starting at `start` MWh):
+  // equivalent full cycles, depth (highest minus lowest charge), average charge/discharge rate (C,
+  // counting only steps at 0.01 C or more, as BLAST-Lite does) and the calendar rate at tempC
+  // (averaged over the day). Four numbers per whole day.
+  function ageingDays(soc, start, cap, tempC) {
+    const days = Math.floor(soc.length / STEPS_PER_DAY), TK = kelvin(tempC), out = new Float64Array(days * 4);
+    let prev = start / cap;
+    for (let d = 0; d < days; d++) {
+      let thr = 0, moved = 0, lo = prev, hi = prev, kc = kCal(prev, TK) / 2;
+      for (let k = 0; k < STEPS_PER_DAY; k++) {
+        const x = soc[d * STEPS_PER_DAY + k] / cap, dx = Math.abs(x - prev);
+        thr += dx;
+        if (dx / DT >= 0.01) moved += dx;
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+        kc += kCal(x, TK) * (k === STEPS_PER_DAY - 1 ? 0.5 : 1);
+        prev = x;
+      }
+      out[d * 4] = thr / 2;
+      out[d * 4 + 1] = hi - lo;
+      out[d * 4 + 2] = moved / 24;
+      out[d * 4 + 3] = kc / STEPS_PER_DAY;
+    }
+    return out;
+  }
+
+  // Capacity of new cells (1 = as new) at the end of each of `years` years of the operation that
+  // ageingDays summarised (repeated to fill each 365-day year). The same swings in charge level move
+  // less energy as the cells fade (BLAST-Lite with is_conserve_energy_throughput=False), matching
+  // the lifetime model, where trading revenue falls with battery health.
+  function ageCurve(days, years, tempC, scale = PACK_FADE) {
+    const n = days.length / 4, TK = kelvin(tempC), out = new Float64Array(years + 1);
+    out[0] = 1;
+    let qt = 0, qc = 0, i = 0;
+    for (let y = 1; y <= years; y++) {
+      for (let d = 0; d < 365; d++, i = (i + 1) % n) {
+        const q = 1 - qt - qc;
+        const dqt = scale * powerStep(qt, 1, days[i * 4 + 3], LFP.pcal);
+        const dqc = scale * powerStep(qc, days[i * 4] * q, kCyc(days[i * 4 + 1], days[i * 4 + 2] * q, TK), LFP.pcyc);
+        qt += dqt; qc += dqc;
+      }
+      out[y] = 1 - qt - qc;
+    }
+    return out;
+  }
+
+  // Full cycles over the charge window (b.lo..b.hi), about one a day, until cycling alone has cost
+  // 20% of capacity: the cycle life the agent's wear price per cycle is based on.
+  function cycleLife(b) {
+    const k = PACK_FADE * kCyc((b.hi - b.lo) / 100, 1 / 12, kelvin(b.temp));
+    return Math.pow(0.2 / k, 1 / LFP.pcyc);
+  }
+
+  // The price of calendar ageing at each charge level of grid g, per 15-minute step: the extra ageing
+  // from holding charge above the lowest allowed level, at its average rate over the project life
+  // (b.life years; calendar ageing slows as cells age), valued at the cost of new cells (b.aug per
+  // kWh). null unless b.wm === "nrel".
+  const holdCache = { key: "", hc: null };
+  function holdCosts(b, g) {
+    if (b.wm !== "nrel") return null;
+    const key = [b.temp, b.aug, b.life, b.cap, g.S, g.delta, g.lo].join("|");
+    if (holdCache.key !== key) {
+      const TK = kelvin(b.temp), lifeDays = 365 * (b.life || 15);
+      const perStep = (PACK_FADE * Math.pow(lifeDays, LFP.pcal - 1) * b.cap * 1000 * b.aug) / STEPS_PER_DAY;
+      const base = kCal((g.lo * g.delta) / b.cap, TK), hc = new Float64Array(g.S);
+      for (let s = 0; s < g.S; s++) hc[s] = Math.max(0, kCal((s * g.delta) / b.cap, TK) - base) * perStep;
+      holdCache.key = key;
+      holdCache.hc = hc;
+    }
+    return holdCache.hc;
+  }
+  // Charges each charge level its holding cost for one step (values of the states a step ends in).
+  function chargeHolding(V, hc, lo, hi) {
+    for (let s = lo; s <= hi; s++) { const h = hc[s]; V[s * 3] -= h; V[s * 3 + 1] -= h; V[s * 3 + 2] -= h; }
+  }
+
   // ---------------------------------------------------------------------------- the AI agent
   // Backward induction over (time, SOC, mode). Returns the optimal action (signed grid steps,
   // at most ±100 so it fits in Int8) for the first `keepSteps` steps. Energy above the starting
@@ -161,6 +267,7 @@ function createEngine() {
     const T = prices.length, S = g.S, J = g.J;
     const eta = Math.sqrt(b.eff / 100);
     const wearPerMWh = b.wear / (2 * b.cap);
+    const hc = holdCosts(b, g);
     const keep = Math.min(T, keepSteps == null ? T : keepSteps);
     const buf = buffers(S, J, keep * S * 3);
     const { rc, rd, policy } = buf;
@@ -176,6 +283,7 @@ function createEngine() {
         rc[j] = -chargeCost(p, e / eta, f) - e * wearPerMWh;   // pay to charge, plus wear
         rd[j] = p * e * eta - e * wearPerMWh;                  // paid to discharge, minus wear
       }
+      if (hc) chargeHolding(V, hc, g.lo, g.hi);                 // calendar ageing at the level reached
       backup(V, Vn, rc, rd, g.lo, g.hi, J, b.frag, policy, t < keep ? t * S * 3 : -1);
       const tmp = V; V = Vn; Vn = tmp;
     }
@@ -390,7 +498,7 @@ function createEngine() {
 
   // Backward induction through one block at level `lv`, from the values at its end. With `keep`, the
   // block's decisions are written to sbuf.pol. Returns the values at its start (a work buffer).
-  function blockBackup(prices, free, from, to, lv, Vend, b, g, eta, wear, keep) {
+  function blockBackup(prices, free, from, to, lv, Vend, b, g, eta, wear, keep, hc) {
     const W = g.S * 3, buf = svcBuffers(W, g.J);
     if (keep && buf.pol.length < (to - from) * W) buf.pol = new Int8Array((to - from) * W);
     let X = buf.A, Y = buf.B;
@@ -402,6 +510,7 @@ function createEngine() {
         buf.rc[j] = -chargeCost(p, e / eta, f) - e * wear;
         buf.rd[j] = p * e * eta - e * wear;
       }
+      if (hc) chargeHolding(X, hc, g.lo, g.hi);
       backup(X, Y, buf.rc, buf.rd, lv.lo, lv.hi, lv.J, b.frag, buf.pol, keep ? (t - from) * W : -1);
       const tmp = X; X = Y; Y = tmp;
     }
@@ -414,7 +523,7 @@ function createEngine() {
   // hindsight to a few megabytes. Same end rules as solve().
   function solveServices(prices, b, g, levels, plan, terminalPrice, softEnd, free) {
     const T = prices.length, W = g.S * 3, nb = plan.starts.length, L = plan.L;
-    const eta = Math.sqrt(b.eff / 100), wear = b.wear / (2 * b.cap);
+    const eta = Math.sqrt(b.eff / 100), wear = b.wear / (2 * b.cap), hc = holdCosts(b, g);
     const big = (nb + 1) * W > 1 << 18;                       // a year of hindsight: its own arrays
     if (!big && sbuf.values.length < (nb + 1) * W) { sbuf.values = new Float64Array((nb + 1) * W); sbuf.choice = new Int8Array(nb * W); }
     const values = big ? new Float64Array((nb + 1) * W) : sbuf.values, choice = big ? new Int8Array(nb * W) : sbuf.choice;
@@ -429,7 +538,7 @@ function createEngine() {
       V.fill(NEG);
       choice.fill(-1, i * W, (i + 1) * W);
       for (const k of plan.allowed[i]) {
-        const X = blockBackup(prices, free, from, to, levels[k], Vend, b, g, eta, wear, false);
+        const X = blockBackup(prices, free, from, to, levels[k], Vend, b, g, eta, wear, false, hc);
         const r = plan.rev[i * L + k];
         for (let x = 0; x < W; x++) {
           if (X[x] <= NEG / 2) continue;
@@ -437,7 +546,7 @@ function createEngine() {
         }
       }
     }
-    return { values, choice, starts: plan.starts, nb, T, W, eta, wear };
+    return { values, choice, starts: plan.starts, nb, T, W, eta, wear, hc };
   }
 
   // Follows a plan from (s, m) for `steps` steps: writes the moves and charge levels (from index 0)
@@ -449,7 +558,7 @@ function createEngine() {
       const k = sol.choice[i * W + s * 3 + m];
       if (k < 0) throw new Error("grid services: no feasible plan");
       lv[i] = k;
-      blockBackup(prices, free, from, to, levels[k], sol.values.subarray((i + 1) * W, (i + 2) * W), b, g, sol.eta, sol.wear, true);
+      blockBackup(prices, free, from, to, levels[k], sol.values.subarray((i + 1) * W, (i + 2) * W), b, g, sol.eta, sol.wear, true, sol.hc);
       for (let t = from; t < Math.min(to, steps); t++) {
         const j = sbuf.pol[(t - from) * W + s * 3 + m];
         s += j;
@@ -555,13 +664,16 @@ function createEngine() {
   // Cash, wear, cycles and trade runs, scored identically for every strategy. With grid services
   // (sv and run.reserve, MW held each hour), also what holding that power earned at the actual
   // service prices; `net` stays the trading result and `total` adds the services.
+  // Wear = cycling (per MWh moved) + with NREL's model, the extra calendar ageing from holding charge
+  // (holdWear); `ageing` then summarises each day for the battery-life model (ageingDays).
   function settle(prices, run, b, g, meanP, free, sv) {
     const T = prices.length;
     const eta = Math.sqrt(b.eff / 100);
     const wearPerMWh = b.wear / (2 * b.cap);
+    const hc = holdCosts(b, g);
     const modes = new Int8Array(T), cum = new Float64Array(T), cumCycles = new Float64Array(T), stepNet = new Float64Array(T);
     const freeUsed = free ? new Float64Array(T) : null;
-    let cash = 0, wear = 0, throughput = 0, running = 0, runs = 0, solarMWh = 0, solarValue = 0;
+    let cash = 0, wear = 0, holdWear = 0, throughput = 0, running = 0, runs = 0, solarMWh = 0, solarValue = 0;
     for (let t = 0; t < T; t++) {
       const e = run.moves[t], p = prices[t];
       let c;
@@ -576,7 +688,8 @@ function createEngine() {
       } else {
         c = -p * e * eta;
       }
-      const w = Math.abs(e) * wearPerMWh;
+      let w = Math.abs(e) * wearPerMWh;
+      if (hc) { const h = hc[Math.min(g.S - 1, Math.max(0, Math.round(run.soc[t] / g.delta)))]; w += h; holdWear += h; }
       cash += c; wear += w; throughput += Math.abs(e);
       stepNet[t] = c - w;
       running += c - w;
@@ -599,10 +712,11 @@ function createEngine() {
       }
     }
     return {
-      moves: run.moves, soc: run.soc, modes, cum, cumCycles, stepNet, revenue, wear, net: revenue - wear, runs,
+      moves: run.moves, soc: run.soc, modes, cum, cumCycles, stepNet, revenue, wear, holdWear, net: revenue - wear, runs,
       cycles: throughput / (2 * b.cap), freeUsed, solarMWh, solarValue,
       reserve: run.reserve || null, services, svcHourly, total: revenue - wear + services,
       socPct: Array.from(run.soc, (v) => (v / b.cap) * 100),
+      ageing: b.wm === "nrel" ? ageingDays(run.soc, g.s0 * g.delta, b.cap, b.temp) : null,
     };
   }
 
@@ -764,25 +878,31 @@ function createEngine() {
 
   // ---------------------------------------------------------------------------- battery lifetime
   // Year-by-year cash flows over the project life with physical battery wear:
-  //  - health (usable capacity) falls with each full cycle (20% over `cycleLife` cycles) and with age
+  //  - health (usable capacity) falls with age and use: with o.fade (NREL's model, ageCurve: the
+  //    capacity of new cells at the end of each year), each batch of cells ages from new along that
+  //    curve; otherwise by 20% over `cycleLife` full cycles plus `calendarFade` a year
   //  - when health drops below `augmentAt`, new cells restore it to 100% (cost per kWh replaced,
   //    getting cheaper each year)
   //  - trading revenue scales with health; other revenue (grid services, capacity) does not
   //  - O&M is a fixed share of the installed cost per year (omBase: cost before any tax credit)
-  // o: { years, capex, omBase, capKWh, trading, cyclesPerYear, other, cycleLife, calendarFade, augmentAt,
+  // o: { years, capex, omBase, capKWh, trading, cyclesPerYear, other, cycleLife, calendarFade, fade, augmentAt,
   //      augCost, augDecline, omPct, discount, warrantyCycles }
   function lifetime(o) {
     const fadePerCycle = 0.2 / o.cycleLife;
     const rows = [], flows = [-o.capex];
+    const batches = o.fade ? [{ from: 0, size: 1 }] : null;     // cells bought at the start of year `from`
+    const fadeAt = (age) => o.fade[Math.min(o.fade.length - 1, age)];
     let health = 1, cum = -o.capex, npv = -o.capex, payback = null, augments = 0, firstAug = null, augTotal = 0;
     for (let y = 0; y < o.years; y++) {
       const start = health;
-      const end = start - o.calendarFade - o.cyclesPerYear * fadePerCycle;
+      const end = batches ? batches.reduce((h, c) => h + c.size * fadeAt(y + 1 - c.from), 0)
+        : start - o.calendarFade - o.cyclesPerYear * fadePerCycle;
       const revenue = o.trading * (start + end) / 2 + o.other;
       const om = o.omPct * (o.omBase != null ? o.omBase : o.capex);   // O&M on the full installed cost
       let aug = 0, after = end;
       if (end < o.augmentAt && y < o.years - 1) {
         aug = (1 - end) * o.capKWh * o.augCost * Math.pow(1 - o.augDecline, y);
+        if (batches) batches.push({ from: y + 1, size: 1 - end });
         after = 1;
         augments++;
         if (firstAug == null) firstAug = y + 1;
@@ -882,9 +1002,10 @@ function createEngine() {
       }
       let minSoc = Infinity, maxSoc = -Infinity;
       for (let t = 0; t < T; t++) { if (run.soc[t] < minSoc) minSoc = run.soc[t]; if (run.soc[t] > maxSoc) maxSoc = run.soc[t]; }
-      return { net: r.net, revenue: r.revenue, wear: r.wear, cycles: r.cycles, runs: r.runs, monthly,
-               solarMWh: r.solarMWh, solarValue: r.solarValue, minSoc, maxSoc,
-               services: r.services, total: r.total, reservedMW: r.reserve ? mean(r.reserve) : 0, reserve: r.reserve };
+      return { net: r.net, revenue: r.revenue, wear: r.wear, holdWear: r.holdWear, cycles: r.cycles, runs: r.runs, monthly,
+               solarMWh: r.solarMWh, solarValue: r.solarValue, minSoc, maxSoc, ageing: r.ageing,
+               services: r.services, total: r.total, reservedMW: r.reserve ? mean(r.reserve) : 0, reserve: r.reserve,
+               soc: opts.keepSoc ? run.soc : undefined };
     };
 
     const hind = summarise(sv ? servicesHindsight(all, b, g, sv, meanAll, free) : hindsightAgent(all, b, g, meanAll, free));
@@ -985,6 +1106,7 @@ function createEngine() {
     runBot, settle, runWindow, annual, parseDate, parseUpload,
     SERVICE_RULES, decodeSeries, svcSettings, serviceLevels, svcForecast, servicePlan, solveServices, rolloutServices, servicesHindsight, servicesAgent,
     SOLAR_SITES, DC_AC_RATIO, solarProfile, solarClipping, explainTrade, lifetime,
+    LFP, PACK_FADE, anodePotential, kCal, kCyc, powerStep, ageingDays, ageCurve, cycleLife, holdCosts,
   };
 }
 

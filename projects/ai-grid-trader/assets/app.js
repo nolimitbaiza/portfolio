@@ -64,7 +64,8 @@
     // Battery lifetime
     { key: "life",  label: "Project life",          min: 10,  max: 20,    step: 1,   fmt: (v) => `${v} years`, group: "life" },
     { key: "disc",  label: "Discount rate",         min: 0,   max: 15,    step: 0.5, fmt: (v) => `${v}%`, group: "life" },
-    { key: "clife", label: "Cycle life (to 80% health)", min: 2000, max: 12000, step: 500, fmt: (v) => `${v.toLocaleString("en-US")} cycles`, group: "life" },
+    { key: "temp",  label: "Cell temperature",      min: 15,  max: 40,    step: 1,   fmt: (v) => `${v} °C`, group: "life", wm: "nrel" },
+    { key: "clife", label: "Cycle life (to 80% health)", min: 2000, max: 12000, step: 500, fmt: (v) => `${v.toLocaleString("en-US")} cycles`, group: "life", wm: "flat" },
     { key: "aug",   label: "Cost of new cells",     min: 30,  max: 400,   step: 5,   fmt: (v) => `${CUR}${v}/kWh`, group: "life" },
   ];
 
@@ -113,8 +114,17 @@
     upload: { capex: 250, aug: 150, itc: 0,  res: 0,  svc: 0,  capp: 0 },
   };
   // Physical wear per full cycle implied by the lifetime assumptions: new cells for the 20% of
-  // capacity a cycle-life's worth of cycles uses up.
-  const wearFor = (s) => (0.2 * s.cap * 1000 * s.aug) / s.clife;
+  // capacity a cycle-life's worth of cycles uses up. With NREL's model (wm "nrel"), the cycle life is
+  // the model's at the cell temperature (E.cycleLife); with the flat model, the "Cycle life" setting.
+  const cycleLifeOf = (s) => (s.wm === "nrel" ? E.cycleLife(s) : s.clife);
+  const wearFor = (s) => (0.2 * s.cap * 1000 * s.aug) / cycleLifeOf(s);
+  // NREL's model: what a day at the highest allowed charge costs in extra calendar ageing,
+  // compared with a day at the lowest (0 with the flat model).
+  const holdPerDay = (s) => {
+    if (s.wm !== "nrel") return 0;
+    const g = E.socGrid(s), hc = E.holdCosts(s, g);
+    return hc ? hc[g.hi] * STEPS_PER_DAY : 0;
+  };
   const streamDefaults = (key, s) => {
     const d = { ...(MARKET_DEFAULTS[SIM[key] ? "sim" : key] || MARKET_DEFAULTS.upload) };
     d.wear = Math.round(wearFor({ ...s, ...d }) / 50) * 50;
@@ -127,7 +137,10 @@
 
   // gs: how the AI sells grid services: "hourly" (it chooses every hour how much power to hold back)
   // or "fixed" (it holds the fixed share all year, like the rule-based bot always does).
-  const DEFAULTS = { p: "typical", d: null, mode: "model", gs: "hourly", cap: 100, pw: 25, wear: 500, fe: 20, vol: 5,
+  // wm: the battery wear model: "nrel" (NREL's LFP cell model: ageing depends on time spent charged,
+  // cycling and temperature, `temp`) or "flat" (a fixed share of capacity per full cycle, `clife`,
+  // plus a fixed share a year).
+  const DEFAULTS = { p: "typical", d: null, mode: "model", gs: "hourly", wm: "nrel", temp: 25, cap: 100, pw: 25, wear: 500, fe: 20, vol: 5,
                      eff: 88, frag: 300, capex: 250, itc: 0, lo: 10, hi: 90, seed: 42,
                      res: 20, svc: 8, capp: 40, solar: 0, life: 15, disc: 8, clife: 6000, aug: 150 };
 
@@ -359,11 +372,14 @@
   // ------------------------------------------------------------------------------------
   const annualCache = new Map();
   let annualJob = null, annualTimer = 0;
-  const BATTERY_KEYS = ["cap", "pw", "wear", "eff", "frag", "lo", "hi", "res", "solar"];   // what the year's run depends on
+  // What the year's run depends on (with NREL's model, the price of time spent charged also
+  // depends on the cell temperature, the cost of new cells and the project life).
+  const BATTERY_KEYS = ["cap", "pw", "wear", "eff", "frag", "lo", "hi", "res", "solar", "wm", "temp", "aug", "life"];
   const hasYearData = (key) => { const m = realMarket(key); return !!m && priceCount(m) >= 28 * STEPS_PER_DAY; };
   function annualKey(s) {
     const src = s.p === "upload" && uploaded ? `${uploaded.name}:${uploaded.prices.length}` : "";
-    return [s.p, src, ...BATTERY_KEYS.map((k) => s[k]), effMode(s), s.fe, s.seed, s.gs, aiHourly(s) ? s.svc : ""].join("|");
+    const keys = s.wm === "nrel" ? BATTERY_KEYS : BATTERY_KEYS.filter((k) => !["temp", "aug", "life"].includes(k));
+    return [s.p, src, ...keys.map((k) => s[k]), effMode(s), s.fe, s.seed, s.gs, aiHourly(s) ? s.svc : ""].join("|");
   }
 
   function requestAnnual() {
@@ -433,6 +449,7 @@
     Object.assign(s, streamDefaults(s.p, s));
     if (["hindsight", "forecast"].includes(params.get("mode"))) s.mode = params.get("mode");
     if (["hourly", "fixed"].includes(params.get("gs"))) s.gs = params.get("gs");
+    if (["nrel", "flat"].includes(params.get("wm"))) { s.wm = params.get("wm"); Object.assign(s, streamDefaults(s.p, s)); }
     for (const c of CONTROLS) {
       const v = parseFloat(params.get(c.key));
       if (Number.isFinite(v)) s[c.key] = Math.min(c.max, Math.max(c.min, v));
@@ -450,7 +467,8 @@
     if (!SIM[state.p]) params.set("d", state.d);
     params.set("mode", state.mode);
     params.set("gs", state.gs);
-    for (const c of CONTROLS) if (!(c.simOnly && !SIM[state.p])) params.set(c.key, state[c.key]);
+    params.set("wm", state.wm);
+    for (const c of CONTROLS) if (!(c.simOnly && !SIM[state.p]) && !(c.wm && c.wm !== state.wm)) params.set(c.key, state[c.key]);
     if (SIM[state.p]) params.set("seed", state.seed);
     history.replaceState(null, "", location.pathname + location.search + "#" + params.toString());
   }
@@ -635,6 +653,8 @@
     text += hurdle > 0.5
       ? ` It only cycles when the price gap beats about <b>${CUR}${Math.round(hurdle)}/MWh</b> of battery wear.`
       : " With wear priced at zero, it trades on almost any price gap.";
+    const hold = holdPerDay(state);
+    if (hold >= 1) text += ` It also pays for the extra ageing of sitting charged: about <b>${money(hold)} a day</b> at ${state.hi}% charge rather than ${state.lo}%.`;
     $("insight").innerHTML = text + svcText;
   }
 
@@ -677,6 +697,7 @@
       ["Grid services", money(y.ai.services * s), money(y.hind.services * s), money(y.bot.services * s)],
       ["Net revenue per year", money(y.ai.net * s), money(y.hind.net * s), money(y.bot.net * s), "total"],
       ["Battery wear per year", money(-y.ai.wear * s), money(-y.hind.wear * s), money(-y.bot.wear * s)],
+      ...(state.wm === "nrel" ? [["of which from sitting charged", money(-y.ai.holdWear * s), money(-y.hind.holdWear * s), money(-y.bot.holdWear * s), "sub"]] : []),
       ["Power held for grid services", `${y.ai.reservedMW.toFixed(1)} MW`, `${y.hind.reservedMW.toFixed(1)} MW`, `${y.bot.reservedMW.toFixed(1)} MW`],
       ["Cycles per year", Math.round(y.ai.cycles * s), Math.round(y.hind.cycles * s), Math.round(y.bot.cycles * s)],
       ["Charge / discharge runs", fmtNum(y.ai.runs * s), fmtNum(y.hind.runs * s), fmtNum(y.bot.runs * s)],
@@ -814,9 +835,20 @@
       other: (who === "bot" ? st.botServices : st.services) + st.capacity,
       cycleLife: state.clife, calendarFade: LIFE.calendarFade, augmentAt: LIFE.augmentAt, augCost: state.aug,
       augDecline: LIFE.augDecline, omPct: LIFE.omPct, discount: state.disc / 100, warrantyCycles: LIFE.warrantyCycles,
+      fade: state.wm === "nrel" ? fadeCurve(r, who) : null,
     };
   }
+  // NREL's model: the capacity of new cells at the end of each year of the project, operated as in
+  // the full year (or the 48 hours, repeated) on screen.
+  function fadeCurve(r, who) {
+    const src = r.year ? r.year : r, days = src[who === "bot" ? "bot" : "ai"].ageing;
+    return days ? E.ageCurve(days, state.life, state.temp) : null;
+  }
   const impliedWear = () => wearFor(state);
+  // How battery health is modelled, in words.
+  const healthWords = () => (state.wm === "nrel"
+    ? `battery health follows NREL's ageing model for large LFP–graphite cells (BLAST-Lite) at a cell temperature of ${state.temp} °C: calendar ageing, faster when the cells sit charged or warm, plus cycling ageing, faster for deeper cycles and higher average rates; packs age ${E.PACK_FADE}× as fast as single cells (NREL: packs last 20–30% less)`
+    : `battery health falls 20% over ${fmtNum(state.clife)} cycles plus ${LIFE.calendarFade * 100}% a year with age`);
 
   function renderLifetime(r) {
     const sec = $("lifetime");
@@ -824,7 +856,7 @@
     if (!r.stack) { if (!$("life-note").textContent) $("life-note").textContent = "Waiting for the full-year simulation…"; return; }
     const ai = E.lifetime(lifeInputs(r, "ai")), bot = E.lifetime(lifeInputs(r, "bot"));
     r.life = { ai, bot };
-    $("life-note").textContent = `${state.life} years of cash flow with physical battery wear. Revenue per year comes from the revenue streams above (${r.stack.basis}); here battery wear is paid for when new cells are needed, instead of the agent's internal wear price.`;
+    $("life-note").textContent = `${state.life} years of cash flow with physical battery wear${state.wm === "nrel" ? `, from NREL's ageing model for LFP cells` : ""}. Revenue per year comes from the revenue streams above (${r.stack.basis}); here battery wear costs what it really does, lost capacity and new cells when they are needed, instead of the agent's internal wear price.`;
     const yrs = (v) => (v == null ? "—" : `${v.toFixed(1)} yrs`);
     const kpis = [
       { label: `Lifetime value (NPV at ${state.disc}%)`, value: money(ai.npv), sub: `rule-based bot: ${money(bot.npv)}`, cls: ai.npv < 0 ? "neg" : "pos" },
@@ -842,13 +874,15 @@
       + ` The rule-based bot uses <b>${botCyc}</b>, ${warn(botCyc)}, and ${bot.augments ? `needs them ${times(bot.augments)}${bot.firstAug ? ` (first in year ${bot.firstAug})` : ""}` : "never needs them"}`
       + (bot.augTotal > ai.augTotal ? `, costing ${money(bot.augTotal - ai.augTotal)} more in replacement cells.` : ".");
     const iw = impliedWear();
-    text += ` These assumptions put physical wear at about <b>${money(iw)} per full cycle</b>; the agent currently prices it at ${money(state.wear)}.`
+    text += (state.wm === "nrel"
+      ? ` NREL's model puts cycling wear at about <b>${money(iw)} per full cycle</b> at ${state.temp} °C (${fmtNum(cycleLifeOf(state))} cycles until cycling alone has cost 20% of capacity); the agent currently prices it at ${money(state.wear)}.`
+      : ` These assumptions put physical wear at about <b>${money(iw)} per full cycle</b>; the agent currently prices it at ${money(state.wear)}.`)
       + (Math.abs(iw - state.wear) >= 50 ? ` <button type="button" class="link-btn" id="use-wear">Use ${money(Math.round(iw / 50) * 50)}</button>` : "");
     $("life-insight").innerHTML = text;
     const useBtn = $("use-wear");
     if (useBtn) useBtn.onclick = () => { state.wear = Math.min(20000, Math.max(0, Math.round(iw / 50) * 50)); syncControls(); scheduleRender(); toast("Wear price updated: the AI re-plans"); };
 
-    $("life-assumptions").textContent = `Assumptions: battery health falls 20% over the cycle life plus ${LIFE.calendarFade * 100}% a year with age; when it drops below ${LIFE.augmentAt * 100}%, new cells restore it to 100% at the cost above, getting ${LIFE.augDecline * 100}% cheaper each year; operation and maintenance ${LIFE.omPct * 100}% of the installed cost a year; trading revenue scales with battery health; ${MARKET_INFO[state.p] ? `default installed cost ${MARKET_INFO[state.p].cost}; ` : ""}${state.itc ? `a ${state.itc}% investment tax credit${MARKET_INFO[state.p] && MARKET_INFO[state.p].itc ? ` (${MARKET_INFO[state.p].itc})` : ""} reduces the upfront cost; no other tax` : "no tax"}, financing or residual value.`;
+    $("life-assumptions").textContent = `Assumptions: ${healthWords()}; when it drops below ${LIFE.augmentAt * 100}%, new cells restore it to 100% at the cost above, getting ${LIFE.augDecline * 100}% cheaper each year${state.wm === "nrel" ? ", and age from new" : ""}; operation and maintenance ${LIFE.omPct * 100}% of the installed cost a year; trading revenue scales with battery health; ${MARKET_INFO[state.p] ? `default installed cost ${MARKET_INFO[state.p].cost}; ` : ""}${state.itc ? `a ${state.itc}% investment tax credit${MARKET_INFO[state.p] && MARKET_INFO[state.p].itc ? ` (${MARKET_INFO[state.p].itc})` : ""} reduces the upfront cost; no other tax` : "no tax"}, financing or residual value.`;
     drawWhenNear("chart-health", () => renderLifeCharts(r, ai, bot, palette(), "chart-health", "chart-cash"));
   }
 
@@ -1171,6 +1205,16 @@
       syncControls();
       scheduleRender();
     }));
+    // Switching the wear model also sets the agent's wear price to what that model implies.
+    document.querySelectorAll(".seg button[data-wm]").forEach((b) => b.addEventListener("click", () => {
+      if (state.wm === b.dataset.wm) return;
+      holdInPlace(b);
+      state.wm = b.dataset.wm;
+      state.wear = Math.min(20000, Math.max(0, Math.round(wearFor(state) / 50) * 50));
+      syncControls();
+      scheduleRender();
+      toast(state.wm === "nrel" ? "NREL's wear model: the AI re-plans" : "Flat wear per cycle: the AI re-plans");
+    }));
   }
 
   function buildRealChips() {
@@ -1233,6 +1277,8 @@
       b.setAttribute("aria-pressed", String(b.dataset.mode === effMode(state)));
     });
     document.querySelectorAll(".seg button[data-gs]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.gs === state.gs)));
+    document.querySelectorAll(".seg button[data-wm]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.wm === state.wm)));
+    for (const c of CONTROLS) if (c.wm) $("field-" + c.key).hidden = c.wm !== state.wm;
     placeSeg();
     updateOutputs();
   }
@@ -1900,7 +1946,7 @@
       </tbody></table>
       <ul class="rp-notes">
         <li>${annualNote}</li>
-        <li>${r.stack && (r.stack.services || r.stack.capacity) ? `Grid services at ${CUR}${state.svc} per MW per hour${MARKET_INFO[state.p] && state.svc === MARKET_DEFAULTS[state.p].svc ? ` (${SV.year} market average)` : ""}; capacity payments are an assumption.` : "Energy arbitrage only; grid services and capacity payments are not included."}${MARKET_INFO[state.p] && state.capex === MARKET_DEFAULTS[state.p].capex ? ` Installed cost: ${esc(MARKET_INFO[state.p].cost)}.` : ""} Lifetime: health falls 20% over ${state.clife.toLocaleString("en-US")} cycles plus 1% a year; new cells at ${CUR}${state.aug}/kWh below 80% health; O&amp;M 1.5% of installed cost a year; ${state.itc ? `${state.itc}% investment tax credit on the installed cost; no other tax` : "no tax"} or financing.</li>
+        <li>${r.stack && (r.stack.services || r.stack.capacity) ? `Grid services at ${CUR}${state.svc} per MW per hour${MARKET_INFO[state.p] && state.svc === MARKET_DEFAULTS[state.p].svc ? ` (${SV.year} market average)` : ""}; capacity payments are an assumption.` : "Energy arbitrage only; grid services and capacity payments are not included."}${MARKET_INFO[state.p] && state.capex === MARKET_DEFAULTS[state.p].capex ? ` Installed cost: ${esc(MARKET_INFO[state.p].cost)}.` : ""} Lifetime: ${healthWords()}; new cells at ${CUR}${state.aug}/kWh below 80% health; O&amp;M 1.5% of installed cost a year; ${state.itc ? `${state.itc}% investment tax credit on the installed cost; no other tax` : "no tax"} or financing.</li>
         <li>Battery wear is charged at the stated cost per full cycle. ${effMode(state) === "model" ? "The forecasts are out of sample: each month's come from a model trained only on earlier prices." : "Forecast error is simulated on top of actual prices."}</li>
         <li>Illustrative estimate, not a financial forecast or investment advice.</li>
       </ul>
