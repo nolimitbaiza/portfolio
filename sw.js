@@ -34,6 +34,10 @@ const ASSETS = [
   "assets/data/prices-ercot.js" + V,
   "assets/data/prices-de.js" + V,
   "assets/data/prices-sa.js" + V,
+  "assets/data/forecast-caiso.js" + V,    // the trained model's forecasts (the demo's default)
+  "assets/data/forecast-ercot.js" + V,
+  "assets/data/forecast-de.js" + V,
+  "assets/data/forecast-sa.js" + V,
   "assets/img/profile.jpg" + V,
   "assets/img/profile-64.jpg" + V,
   "assets/img/demo-loop.jpg" + V,

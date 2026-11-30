@@ -206,7 +206,7 @@ def run(pw, label, browser_type, **ctx):
         pass
     third = page.locator("#kpis .value").nth(2).inner_text()
     check("hindsight switch works", third == "100%", third)
-    page.click(".seg button[data-mode=forecast]")
+    page.click(".seg button[data-mode=model]")   # back to the default (the trained forecast)
 
     before = page.evaluate("getComputedStyle(document.body).backgroundColor")
     page.click("#btn-theme")
@@ -272,7 +272,7 @@ def run(pw, label, browser_type, **ctx):
     # The hero leads with the full-year results; the card lists its stack; About has the Now line.
     proof = about.text_content(".proof")              # includes the screen-reader values (the visible ones count up)
     check("Home page: hero shows the full-year results",
-          "€2.54 million" in proof and "plus €3.09 million" in proof and "93–95%" in proof, " ".join(proof.split())[:160])
+          "€2.45 million" in proof and "plus €3.00 million" in proof and "91%" in proof, " ".join(proof.split())[:160])
     check("Home page: AI Grid Trader card lists its stack", "JavaScript · Python" in about.inner_text("#work .project >> nth=0"))
     check("Home page: Now line in About", "new grad role" in about.inner_text("#about .now"))
     # Recruiter details: the new grad role in the hero and contact, the method, Pitwall's numbers, Skills.
