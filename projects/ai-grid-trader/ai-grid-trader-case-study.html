@@ -91,7 +91,7 @@
         <h1 id="cs-title" data-enter style="--i:1">AI Grid Trader: teaching a battery <span class="hl">when not to trade</span>.</h1>
         <p class="hero-lede" data-enter style="--i:2">
           An AI agent that trades a 100 MWh grid battery on a full year of real wholesale electricity
-          prices in California, Germany and South Australia. It only sees a forecast, it pays for its
+          prices in California, Texas, Germany and South Australia. It only sees a forecast, it pays for its
           own battery wear, and it is scored against both a simple trading rule and the theoretical best.
         </p>
         <div class="hero-ctas" data-enter style="--i:3">
@@ -112,10 +112,10 @@
         <h2 class="cs-tldr-title" id="summary-title">In 30 seconds</h2>
         <dl class="cs-tldr-rows">
           <div><dt>What</dt><dd>An AI agent that decides every 15 minutes whether a 100 MWh grid battery should buy,
-            sell or hold, tested on a full year of real 2025 prices in California, Germany and South Australia.</dd></div>
+            sell or hold, tested on a full year of real 2025 prices in California, Texas, Germany and South Australia.</dd></div>
           <div><dt>How</dt><dd>A Markov decision process solved exactly with dynamic programming. It re-plans every hour
             on an imperfect forecast and charges itself for battery wear.</dd></div>
-          <div><dt>Result</dt><dd><strong>93–95%</strong> of the perfect-hindsight maximum in all three markets. In
+          <div><dt>Result</dt><dd><strong>93–95%</strong> of the perfect-hindsight maximum in all four markets. In
             Germany it earned <strong>€2.54M</strong> in a year, where a rule-based bot lost €0.55M.</dd></div>
           <div><dt>My role</dt><dd>Built alone, end to end: the model, the Python data pipelines, the browser app,
             automated tests and deployment.</dd></div>
@@ -162,7 +162,7 @@
         </div>
         <div class="cs-stat">
           <p class="cs-stat-value">93–95%</p>
-          <p class="cs-stat-label">of the perfect-hindsight maximum, in all three markets</p>
+          <p class="cs-stat-label">of the perfect-hindsight maximum, in all four markets</p>
         </div>
         <div class="cs-stat">
           <p class="cs-stat-value cs-neg">−€0.55M</p>
@@ -218,7 +218,7 @@
 
           <h3>Wear is a cost, not an afterthought</h3>
           <p>Every MWh moved is charged its share of a cycle's wear: about <strong>€400 per cycle</strong> in Germany
-            ($500 in California, A$900 in South Australia), the price of new cells for the capacity a cycle uses up.
+            ($500 in California and Texas, A$900 in South Australia), the price of new cells for the capacity a cycle uses up.
             A trade whose price gap doesn't beat that is simply skipped. A small penalty for starting a new charge or
             discharge run makes the agent commit to a few clean cycles instead of chasing noise.</p>
 
@@ -238,7 +238,8 @@
             <div class="fact"><dt>Ceiling</dt><dd>Perfect hindsight<span>One optimisation over the whole year on actual prices.</span></dd></div>
           </dl>
           <p>All three strategies use the same accounting, on a full calendar year of real 2025 prices in 15-minute
-            steps: CAISO SP15 (California), Germany-Luxembourg day-ahead via Energy-Charts, and AEMO SA1 (South Australia).</p>
+            steps: CAISO SP15 (California), the ERCOT Hub Average real-time price (Texas), Germany-Luxembourg
+            day-ahead via Energy-Charts, and AEMO SA1 (South Australia).</p>
         </div>
       </section>
 
@@ -260,6 +261,7 @@
               </thead>
               <tbody>
                 <tr><th scope="row">California</th><td>$0.87M</td><td>95%</td><td class="cs-neg">−$0.36M</td><td>4.4%</td></tr>
+                <tr><th scope="row">Texas</th><td>$1.13M</td><td>93%</td><td class="cs-neg">−$0.09M</td><td>5.8%</td></tr>
                 <tr><th scope="row">Germany</th><td>€2.54M</td><td>95%</td><td class="cs-neg">−€0.55M</td><td>12.4%</td></tr>
                 <tr><th scope="row">South Australia</th><td>A$8.18M</td><td>93%</td><td>+A$1.33M</td><td>21.2%</td></tr>
               </tbody>
@@ -274,6 +276,7 @@
               </thead>
               <tbody>
                 <tr><th scope="row">California <span class="cs-note">30% tax credit</span></th><td>$2.67M</td><td class="cs-neg">−$0.9M</td><td>7.2%</td><td>8.5 years</td></tr>
+                <tr><th scope="row">Texas <span class="cs-note">30% tax credit</span></th><td>$1.32M</td><td class="cs-neg">−$12.6M</td><td class="cs-neg">−6.3%</td><td>Not within 15 years</td></tr>
                 <tr><th scope="row">Germany</th><td>€3.17M</td><td>+€2.5M</td><td>10.0%</td><td>7.3 years</td></tr>
                 <tr><th scope="row">South Australia</th><td>A$8.18M</td><td>+A$21.1M</td><td>16.5%</td><td>5.2 years</td></tr>
               </tbody>
@@ -285,10 +288,11 @@
             <li><strong>A forecast is enough.</strong> Seeing only a forecast, the agent still captures 93–95% of
               what perfect hindsight could earn.</li>
             <li><strong>Knowing when not to trade is the edge.</strong> The rule-based bot loses money over a year in
-              California and Germany, and over the project's life in all three markets, mostly by cycling on spreads
+              California, Texas and Germany, and over the project's life in all four markets, mostly by cycling on spreads
               that don't pay for the wear.</li>
             <li><strong>The market matters more than the algorithm.</strong> The same battery pays back in about 5 years
-              in South Australia and doesn't cover its cost of capital in California at 2025 prices, even with the tax credit.</li>
+              in South Australia, doesn't cover its cost of capital in California, and never pays back in Texas at
+              2025 prices, even with the tax credit.</li>
             <li><strong>Wear pricing is visible.</strong> Drag the demo's wear cost to zero and the agent starts
               micro-cycling straight away.</li>
           </ul>
@@ -400,7 +404,8 @@
             </div>
             <div>
               <dt>Real prices</dt>
-              <dd><strong>California</strong> (CAISO SP15, $), <strong>Germany</strong> (day-ahead, €) and
+              <dd><strong>California</strong> (CAISO SP15, $), <strong>Texas</strong> (ERCOT Hub Average,
+                real-time, $), <strong>Germany</strong> (day-ahead, €) and
                 <strong>South Australia</strong> (AEMO SA1, A$): every 15-minute price of 2025. The chart shows two
                 days; the full-year section uses all of them. Each market brings its own installed cost, cost of
                 new cells, tax credit, grid-services price and capacity payment, and a wear cost to match.</dd>
@@ -576,7 +581,7 @@
             <div>
               <dt>Capacity payment</dt>
               <dd>A yearly payment per kW for being available at peak times. Batteries shorter than 4 hours get
-                part of it. Germany and South Australia have none.</dd>
+                part of it. Texas, Germany and South Australia have none.</dd>
             </div>
             <div>
               <dt>Co-located solar</dt>
@@ -655,7 +660,7 @@
                 <tr><th scope="col">Key</th><th scope="col">On the demo page</th><th scope="col">In Present</th></tr>
               </thead>
               <tbody>
-                <tr><th scope="row"><kbd>1</kbd>–<kbd>7</kbd></th><td>Switch market: 1–4 simulated, 5–7 real</td><td>The same</td></tr>
+                <tr><th scope="row"><kbd>1</kbd>–<kbd>8</kbd></th><td>Switch market: 1–4 simulated, 5–8 real</td><td>The same</td></tr>
                 <tr><th scope="row"><kbd>N</kbd></th><td>New day</td><td>–</td></tr>
                 <tr><th scope="row"><kbd>H</kbd></th><td>Forecast or perfect hindsight</td><td>–</td></tr>
                 <tr><th scope="row"><kbd>F</kbd></th><td>Start Present</td><td>Full screen on or off</td></tr>

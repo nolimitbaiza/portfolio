@@ -72,19 +72,25 @@
   // all-in (equipment, installation and grid connection), in the market's currency:
   //   California: BNEF 2025 US turnkey average ($219/kWh) + ~$60/kWh installation and grid connection
   //               (Ember, 2025); 30% federal investment tax credit (IRC §48E, kept for storage in 2025).
+  //   Texas:      the same US benchmark and tax credit. ERCOT is an energy-only market: no capacity payment.
   //   Germany:    BNEF 2025 Europe turnkey ($177/kWh ≈ €155) + ~€50/kWh installation and grid connection.
   //   S Australia: CSIRO GenCost 2025-26, 4-hour battery, A$385/kWh total (A$265 battery + A$120 balance of plant).
   // New cells (augmentation) cost the battery part only. The agent's wear price defaults to the
   // physical wear these imply (see impliedWear). Grid-services prices are yearly averages of real
   // market results (assets/data/services.js, built by tools/build_services.py and refreshed with
   // the price data); capacity payments are illustrative.
-  const SV = Object.assign({ year: 2025, caiso: { svc: 7.2 }, de: { svc: 15.2, afrr: 33.6 }, sa: { svc: 5.6 } },
+  const SV = Object.assign({ year: 2025, caiso: { svc: 7.2 }, ercot: { svc: 4.6 }, de: { svc: 15.2, afrr: 33.6 }, sa: { svc: 5.6 } },
                            window.GRID_SERVICES || {});
   // Where each real market's defaults come from (shown on the page and in the business case).
   const MARKET_INFO = {
     caiso: {
       svc: `California's ${SV.year} day-ahead average for regulation up plus regulation down: $${SV.caiso.svc} per MW per hour (CAISO OASIS; mileage payments not included)`,
       cost: "$280/kWh all-in: BloombergNEF's 2025 US turnkey average ($219/kWh) plus about $60/kWh for installation and grid connection (Ember, 2025)",
+      itc: "the US federal investment tax credit for storage, IRC §48E",
+    },
+    ercot: {
+      svc: `Texas's ${SV.year} day-ahead average for regulation up plus regulation down: $${SV.ercot.svc} per MW per hour (ERCOT). Prices for these services fell as batteries flooded into them`,
+      cost: "$280/kWh all-in: the same US benchmark as California (BloombergNEF's 2025 US turnkey average of $219/kWh plus about $60/kWh for installation and grid connection)",
       itc: "the US federal investment tax credit for storage, IRC §48E",
     },
     de: {
@@ -101,6 +107,7 @@
   const MARKET_DEFAULTS = {
     sim:    { capex: 250, aug: 150, itc: 0,  res: 20, svc: 8,  capp: 40 },
     caiso:  { capex: 280, aug: 150, itc: 30, res: 20, svc: SV.caiso.svc, capp: 60 },
+    ercot:  { capex: 280, aug: 150, itc: 30, res: 20, svc: SV.ercot.svc, capp: 0 },
     de:     { capex: 205, aug: 120, itc: 0,  res: 20, svc: SV.de.svc, capp: 0 },
     sa:     { capex: 385, aug: 265, itc: 0,  res: 0,  svc: SV.sa.svc, capp: 0 },
     upload: { capex: 250, aug: 150, itc: 0,  res: 0,  svc: 0,  capp: 0 },
@@ -658,7 +665,7 @@
       : "";
     const info = MARKET_INFO[state.p];
     const svcTxt = info ? `Grid-services price: ${info.svc}.` : "Grid-services price: an illustrative assumption for this market.";
-    $("stack-source").textContent = `${svcTxt} Capacity payments are an illustrative assumption: California pays for capacity through resource adequacy contracts, whose prices vary widely; Germany and Australia's NEM have no capacity payment. Power kept back for grid services is not available for trading, and the simulations reflect that.` + solarTxt;
+    $("stack-source").textContent = `${svcTxt} Capacity payments are an illustrative assumption: California pays for capacity through resource adequacy contracts, whose prices vary widely; Texas (an energy-only market), Germany and Australia's NEM have no capacity payment. Power kept back for grid services is not available for trading, and the simulations reflect that.` + solarTxt;
   }
 
   // ------------------------------------------------------------------------------------
@@ -1150,7 +1157,7 @@
   // ------------------------------------------------------------------------------------
   // Presenter mode: the demo as a short full-screen walkthrough, for talking someone through it.
   // Next: → ↓ Page Down Space Enter (what presentation clickers send). Back: ← ↑ Page Up.
-  // 1–7 switch market, T theme, F full screen, Esc leaves. The trades step plays the 48 hours in
+  // 1–8 switch market, T theme, F full screen, Esc leaves. The trades step plays the 48 hours in
   // stages: up to the first buy, then the first sell (each explained), then the rest.
   // Large type, no settings, the chart fills the screen: readable from across a table.
   // ------------------------------------------------------------------------------------
@@ -1818,7 +1825,7 @@
       }, { capture: true, passive: true });
     }
 
-    // Keyboard shortcuts: 1–7 markets, N new day, H hindsight/forecast, F present, K auto-play, T theme.
+    // Keyboard shortcuts: 1–8 markets, N new day, H hindsight/forecast, F present, K auto-play, T theme.
     document.addEventListener("keydown", (e) => {
       if (stage.on) return;                  // presenter mode has its own keys (onStageKey)
       if (e.metaKey || e.ctrlKey || e.altKey) return;

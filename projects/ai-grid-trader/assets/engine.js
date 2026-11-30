@@ -329,9 +329,10 @@ function createEngine() {
   // energy for free. Returns MWh of clipped energy per 15-minute step.
   // `clear`: share of clear days on average (sunnier in summer). Yearly yields come out close to
   // typical values for each region: ~24% capacity factor in Southern California, ~11% in Germany,
-  // ~20% around Adelaide.
+  // ~20% around Adelaide, and a little less than Southern California in central Texas.
   const SOLAR_SITES = {
     caiso: { lat: 34, noon: 12.0, clear: 0.78 },     // Southern California (PST)
+    ercot: { lat: 31, noon: 12.5, clear: 0.72 },     // central Texas (CST)
     de:    { lat: 51, noon: 12.3, clear: 0.30 },     // central Germany (CET)
     sa:    { lat: -35, noon: 12.7, clear: 0.66 },    // Adelaide (AEST market time)
     sim:   { lat: 34, noon: 12.0, clear: 0.78 },
