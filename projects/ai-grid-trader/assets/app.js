@@ -1441,7 +1441,7 @@
     if (step === "market") {
       const lo = Math.min(...r.prices), hi = Math.max(...r.prices);
       title = `Electricity prices in ${esc(where)} swung from ${unitPrice(lo)} to ${unitPrice(hi)} per MWh in two days.`;
-      sub = "A battery earns by charging when power is cheap and plentiful and selling when it is scarce. Every cycle wears it out a little, and that wear has a price.";
+      sub = "A battery earns by charging when power is cheap and plentiful and selling when it is scarce, or by being paid to stand ready for the grid. Every cycle wears it out a little, and that wear has a price.";
       body = legendHtml(["Price", c.price, "line"], ...(r.forecast ? [["The AI's forecast", c.forecast, "dash"]] : []))
         + `<div class="stage-chart" id="stage-chart-a"></div>`;
       after = () => renderMainChart(r, c, 0, "stage-chart-a", { big: true, pricesOnly: true });
@@ -1453,7 +1453,8 @@
       after = () => updateTrades(play);
     } else if (step === "result") {
       const k = kpiList(r, N);
-      title = r.ai.net >= 0 ? `${money(r.ai.net)} profit in 48 hours, after battery wear.` : `${money(r.ai.net)} over 48 hours, after battery wear.`;
+      const what = aiHourly(state) ? "from trading and grid services" : "after battery wear";
+      title = r.ai.net >= 0 ? `${money(r.ai.net)} profit in 48 hours, ${what}.` : `${money(r.ai.net)} over 48 hours, ${what}.`;
       sub = `${signedMoney(r.ai.net - r.bot.net)} compared with a rule-based bot trading the same prices`
         + (r.captured != null ? `, and ${Math.round(r.captured)}% of the most any strategy could earn knowing every price in advance.` : ".");
       body = stageKpis(k.slice(0, 4))
@@ -1471,7 +1472,7 @@
         const pct = y.hind.net > 1 ? Math.round((y.ai.net / y.hind.net) * 100) : null;
         const days = Math.floor(m.prices.length / STEPS_PER_DAY);
         title = `${money(net)} net revenue ${days >= 365 ? `in ${m.year || "a year"}` : "a year"} in ${esc(r.mk.label)}, on real prices.`;
-        sub = `Re-planning every hour on a forecast, the agent earns ${pct == null ? "" : `${pct}% of the hindsight maximum and `}${signedMoney((y.ai.net - y.bot.net) * s)} more than the rule-based bot`
+        sub = `Re-planning every hour on a forecast${aiHourly(state) ? " and choosing how much power to hold for grid services" : ""}, the agent earns ${pct == null ? "" : `${pct}% of the hindsight maximum and `}${signedMoney((y.ai.net - y.bot.net) * s)} more than the rule-based bot`
           + (days < 365 ? ` (scaled from ${days} days).` : ".");
         body = stageKpis([
           { label: "Net revenue in the year", value: money(net), cls: net < 0 ? "neg" : "" },
