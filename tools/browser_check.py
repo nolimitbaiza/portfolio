@@ -25,6 +25,18 @@ CSV = "timestamp,price_eur_mwh\n" + "".join(
 failures = []
 
 
+def full_shot(page, path):
+    """A full-page screenshot, cut at the 32,767-pixel limit browsers have (long pages on a
+    high-density screen pass it): the screenshot is only a record, the checks are above."""
+    height = page.evaluate("document.documentElement.scrollHeight * devicePixelRatio")
+    if height <= 32000:
+        page.screenshot(path=path, full_page=True)
+    else:
+        ratio = page.evaluate("devicePixelRatio")
+        page.screenshot(path=path, full_page=True,
+                        clip={"x": 0, "y": 0, "width": page.viewport_size["width"], "height": 32000 / ratio})
+
+
 def check(name, ok, detail=""):
     print(f"  {'PASS' if ok else 'FAIL'}  {name}{'  ' + detail if detail else ''}")
     if not ok:
@@ -457,7 +469,7 @@ def run(pw, label, browser_type, **ctx):
     hidden = about.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
         .map((e) => (e.closest('[id]') || {}).id + ' ' + e.tagName.toLowerCase() + '.' + [...e.classList].join('.') + ' ' + Math.round(e.getBoundingClientRect().height) + 'px')""")
     check("Home page: every section is visible after scrolling", not hidden, f"{len(hidden)} still hidden: " + "; ".join(hidden))
-    about.screenshot(path=str(SHOTS / f"{label.replace(' ', '_')}_about.png"), full_page=True)
+    full_shot(about, str(SHOTS / f"{label.replace(' ', '_')}_about.png"))
     # The project screenshot has a light and a dark version: exactly one shows in each theme.
     # Where the demo loop plays it covers them, so they're checked as the fallback (loop off).
     pair = """() => {
@@ -594,7 +606,7 @@ def run(pw, label, browser_type, **ctx):
     hidden = cs.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
         .map((e) => e.className)""")
     check("Case study: every section is visible after scrolling", not hidden, "; ".join(hidden))
-    cs.screenshot(path=str(SHOTS / f"{label.replace(' ', '_')}_case_study.png"), full_page=True)
+    full_shot(cs, str(SHOTS / f"{label.replace(' ', '_')}_case_study.png"))
 
     # The Pitwall case study: the same design, its own sections, preview image and loop.
     cs.goto(URL + "pitwall-case-study", wait_until="networkidle")
@@ -646,7 +658,7 @@ def run(pw, label, browser_type, **ctx):
         pass
     hidden = cs.evaluate("[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible')).map((e) => e.className)")
     check("Pitwall case study: every section is visible after scrolling", not hidden, "; ".join(hidden))
-    cs.screenshot(path=str(SHOTS / f"{label.replace(' ', '_')}_pitwall_case_study.png"), full_page=True)
+    full_shot(cs, str(SHOTS / f"{label.replace(' ', '_')}_pitwall_case_study.png"))
     for slug, tables in (("battery-wear-cost", 2), ("perfect-hindsight-benchmark", 2)):
         cs.goto(URL + slug, wait_until="networkidle")
         check(f"Post {slug}: title, {tables} tables, header name, email link",
@@ -677,7 +689,7 @@ def run(pw, label, browser_type, **ctx):
         hidden = cs.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
             .map((e) => `${e.className} (top ${Math.round(e.getBoundingClientRect().top)} of ${innerHeight})`)""")
         check(f"Post {slug}: every section revealed after scrolling", not hidden, "; ".join(hidden))
-        cs.screenshot(path=str(SHOTS / f"{label.replace(' ', '_')}_{slug}.png"), full_page=True)
+        full_shot(cs, str(SHOTS / f"{label.replace(' ', '_')}_{slug}.png"))
     if label.startswith("Chromium"):
         for page_url in ("", "ai-grid-trader-case-study", "pitwall-case-study", "battery-wear-cost", "perfect-hindsight-benchmark"):
             cs.set_viewport_size({"width": 360, "height": 760})
@@ -697,7 +709,7 @@ def run(pw, label, browser_type, **ctx):
                 check("phone width: no demo loops (the phone crops read better)",
                       not cs.evaluate("[...document.querySelectorAll('.project-media')].some((m) => m.classList.contains('has-loop'))")
                       and cs.evaluate("[...document.querySelectorAll('.demo-loop')].every((v) => v.networkState !== 2)"))
-        cs.screenshot(path=str(SHOTS / "Chromium_phone_case_study.png"), full_page=True)
+        full_shot(cs, str(SHOTS / "Chromium_phone_case_study.png"))
     cs.close()
 
     page.click("#btn-play")
@@ -728,7 +740,7 @@ def run(pw, label, browser_type, **ctx):
         .filter((e) => e.offsetParent && !e.classList.contains('is-visible')).map((e) => e.className)""")
     check("demo: every card revealed after scrolling", not unrevealed, "; ".join(unrevealed))
     page.wait_for_timeout(900)
-    page.screenshot(path=str(SHOTS / f"{label.replace(' ', '_')}.png"), full_page=True)
+    full_shot(page, str(SHOTS / f"{label.replace(' ', '_')}.png"))
     if label.startswith("Chromium"):
         # Phone width: header buttons collapse to icons, but "New day" keeps its label.
         page.set_viewport_size({"width": 390, "height": 800})
