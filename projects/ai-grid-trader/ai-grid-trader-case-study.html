@@ -127,7 +127,7 @@
           <p class="cs-skills-label" id="skills-label">Skills shown</p>
           <ul class="cs-tags" aria-labelledby="skills-label">
             <li>Dynamic programming</li><li>Markov decision processes</li><li>Optimisation</li>
-            <li>Time-series forecasting</li><li>scikit-learn</li><li>LightGBM</li><li>Walk-forward backtesting</li>
+            <li>Time-series forecasting</li><li>Reinforcement learning</li><li>scikit-learn</li><li>LightGBM</li><li>Walk-forward backtesting</li>
             <li>JavaScript</li><li>Web Workers</li><li>Plotly</li><li>Python</li><li>Data pipelines</li>
             <li>Financial modelling (NPV, IRR)</li><li>Playwright</li><li>GitHub Actions</li><li>Docker</li>
             <li>Accessibility (WCAG AA)</li><li>Offline web app</li>
@@ -317,6 +317,34 @@
             Australia. The full method, accuracy figures and both years are in the
             <a href="https://github.com/nolimitbaiza/ai-grid-trader/tree/main/forecast" target="_blank" rel="noopener">forecasting write-up<span class="sr-only"> (opens in a new tab)</span></a>.</p>
 
+          <h3 id="rl">Learning the policy instead of solving it</h3>
+          <p>The obvious alternative to forecasting and then optimising is reinforcement learning: learn the trading
+            policy straight from price history. I trained one (fitted Q-iteration, with LightGBM as the Q-function)
+            on the same information, battery and books as the DP agent, on the years before 2025, and tested it on
+            2025 with three random seeds.</p>
+          <p class="cs-table-title" id="t-rl">Share of the hindsight maximum in 2025: solved vs. learned</p>
+          <div class="cs-table-wrap" role="region" aria-labelledby="t-rl" tabindex="0">
+            <table class="cs-table" aria-labelledby="t-rl">
+              <thead>
+                <tr><th scope="col">Market</th><th scope="col">DP on the trained forecast</th><th scope="col">RL agent <span class="cs-note">3 seeds</span></th><th scope="col">Best possible with RL's choices</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">California</th><td>95%</td><td>92–93%</td><td>99.5%</td></tr>
+                <tr><th scope="row">Texas</th><td>61%</td><td>34–49%</td><td>96%</td></tr>
+                <tr><th scope="row">Germany</th><td>93%</td><td>77%</td><td>99%</td></tr>
+                <tr><th scope="row">South Australia</th><td>65%</td><td>37–40%</td><td>94%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Exact optimisation won in every market. The last column is perfect hindsight limited to the RL agent's
+            choices (one of five power levels for each hour), so the gap is the cost of learning, not of coarser
+            choices. Where money comes from spikes the learned policy is fragile: in Texas its result moved by 14
+            points with only the random seed changed, and in Texas and South Australia it earned far more on its
+            training year than on 2025. The battery's physics and books are known exactly, so solving beats
+            learning here; RL would earn its place where they aren't, such as a battery big enough to move prices.
+            Method and diagnostics are in the
+            <a href="https://github.com/nolimitbaiza/ai-grid-trader/tree/main/rl" target="_blank" rel="noopener">RL write-up<span class="sr-only"> (opens in a new tab)</span></a>.</p>
+
           <h3>What I took away</h3>
           <ul class="cs-list">
             <li><strong>Where prices follow a daily pattern, a learned forecast is enough.</strong> The agent captures
@@ -324,6 +352,8 @@
               61–65%, and that gap is what a better forecast is worth.</li>
             <li><strong>Judge a forecast by what it earns.</strong> The forecast with the lowest error wasn't the most
               profitable, so the model was chosen by trading on it, not by its error.</li>
+            <li><strong>Use the model you have.</strong> When the battery's physics are known, exact optimisation on a
+              forecast beat a reinforcement-learning agent trained on the same data in all four markets.</li>
             <li><strong>Knowing when not to trade is the edge.</strong> The rule-based bot loses money over a year in
               California, Texas and Germany, and over the project's life in all four markets, mostly by cycling on spreads
               that don't pay for the wear.</li>
