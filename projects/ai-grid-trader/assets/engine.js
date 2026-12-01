@@ -354,8 +354,8 @@ function createEngine() {
   }
 
   // A trained model's forecasts (forecast/ in this repository): `hourly` holds, for every hour of
-  // the year, the model's 24 hourly prices issued at the start of that hour, from earlier prices
-  // only. Returns forecast(from, length) for quarter-hour steps: each hour's forecast plus the
+  // the year, the model's 24 hourly prices issued at the start of that hour, from what was known
+  // then (earlier prices, and the operator's published forecasts). Returns forecast(from, length) for quarter-hour steps: each hour's forecast plus the
   // usual shape within the hour (each quarter-hour's average gap to its hour's mean over the
   // previous 7 days, all before `from`). Beyond 24 hours, the forecast for the same hour a day
   // earlier in the window is repeated. `from` must be on the hour.
@@ -792,7 +792,7 @@ function createEngine() {
     const hind = settle(prices, sv ? servicesHindsight(prices, b, g, sv, meanP, free) : hindsightAgent(prices, b, g, meanP, free),
                         b, g, meanP, free, sv);
     const model = typeof opts.forecast === "function" ? opts.forecast : null;
-    const useForecast = opts.mode === "forecast" && (model || opts.fe > 0);
+    const useForecast = opts.mode === "forecast" && !!(model || opts.fe > 0);
     let ai = hind, forecast = null, plans = null;
     if (useForecast) {
       let run;
@@ -947,7 +947,8 @@ function createEngine() {
     const g = socGrid(b);
     const meanAll = mean(all);
     const model = typeof opts.forecast === "function" ? opts.forecast : opts.model ? modelForecast(all, opts.model) : null;
-    const useForecast = opts.mode === "forecast" && (model || opts.fe > 0);
+    // A boolean, not the forecast function: the demo runs this in a worker and posts the result back.
+    const useForecast = opts.mode === "forecast" && !!(model || opts.fe > 0);
     const replanSteps = Math.max(1, Math.round((opts.replanHours || 1) * STEPS_PER_HOUR));
     const lookahead = Math.max(replanSteps, Math.round((opts.lookaheadHours || 24) * STEPS_PER_HOUR));
     const solar = opts.solar && opts.solar.mwDC > 0 ? solarClipping(startMs, T, opts.solar.site, opts.solar.mwDC, opts.solar.seed || 1) : null;

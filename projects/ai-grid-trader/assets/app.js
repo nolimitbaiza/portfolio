@@ -156,7 +156,7 @@
   // How the agent's forecast is described in sentences: "the trained model's forecast" or
   // "a forecast with ±20% error".
   const forecastWords = () => (effMode(state) === "model"
-    ? `the trained model's forecast (${MODELS[state.p].info.model === "lasso" ? "LASSO, retrained monthly" : "retrained monthly"})`
+    ? `the trained model's forecast (${{ lasso: "LASSO, retrained monthly", lasso_x: "LASSO with the grid operator's demand, wind and solar forecasts, retrained monthly" }[MODELS[state.p].info.model] || "retrained monthly"})`
     : `a simulated forecast with ±${state.fe}% error`);
   const fmtClock = (ms) => { const d = new Date(ms); return `${WD[d.getUTCDay()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 
@@ -1947,7 +1947,7 @@
       <ul class="rp-notes">
         <li>${annualNote}</li>
         <li>${r.stack && (r.stack.services || r.stack.capacity) ? `Grid services at ${CUR}${state.svc} per MW per hour${MARKET_INFO[state.p] && state.svc === MARKET_DEFAULTS[state.p].svc ? ` (${SV.year} market average)` : ""}; capacity payments are an assumption.` : "Energy arbitrage only; grid services and capacity payments are not included."}${MARKET_INFO[state.p] && state.capex === MARKET_DEFAULTS[state.p].capex ? ` Installed cost: ${esc(MARKET_INFO[state.p].cost)}.` : ""} Lifetime: ${healthWords()}; new cells at ${CUR}${state.aug}/kWh below 80% health; O&amp;M 1.5% of installed cost a year; ${state.itc ? `${state.itc}% investment tax credit on the installed cost; no other tax` : "no tax"} or financing.</li>
-        <li>Battery wear is charged at the stated cost per full cycle. ${effMode(state) === "model" ? "The forecasts are out of sample: each month's come from a model trained only on earlier prices." : "Forecast error is simulated on top of actual prices."}</li>
+        <li>Battery wear is charged at the stated cost per full cycle. ${effMode(state) === "model" ? "The forecasts are out of sample: each month's come from a model trained only on what was known before it, earlier prices and the grid operator's published forecasts." : "Forecast error is simulated on top of actual prices."}</li>
         <li>Illustrative estimate, not a financial forecast or investment advice.</li>
       </ul>
       <div class="rp-foot"><span>AI Grid Trader by ${OWNER.name} · ${OWNER.linkedin}</span><span>${esc(location.origin + location.pathname)}</span></div>`;

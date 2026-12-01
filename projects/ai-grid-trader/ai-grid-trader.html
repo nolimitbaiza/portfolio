@@ -282,10 +282,12 @@
       <p>The state is the time, the battery's charge level and whether it is currently charging, discharging or
         holding. The agent's decision table is computed with exact Bellman updates, which give the same answer a
         fully trained Q-learning agent converges to.</p>
-      <p>In <b>Forecast</b> mode the agent never sees the real future. Every hour it receives a fresh price forecast
-        (the actual prices plus simulated forecast error that grows with lead time and smooths out peaks and dips),
-        re-plans the rest of the horizon, and executes the next hour. <b>Perfect hindsight</b> plans on the actual
-        prices and shows the theoretical maximum.</p>
+      <p>With a <b>Trained forecast</b> the agent never sees the real future. Every hour it receives a fresh price
+        forecast from a model trained only on what was known at the time (earlier prices and the grid operator's
+        published demand, wind and solar forecasts), re-plans the rest of the horizon, and executes the next hour.
+        <b>Simulated</b> plans the same way on the actual prices plus forecast error that grows with lead time and
+        smooths out peaks and dips. <b>Perfect hindsight</b> plans on the actual prices and shows the theoretical
+        maximum.</p>
       <p>For the real markets, the <b>full-year</b> results run the same agent through all 8,760 hours of <span class="data-year">2025</span>
         (re-planning every hour on a 24-hour forecast), so annual revenue and seasonality come from real prices rather
         than from scaling up two days.</p>
