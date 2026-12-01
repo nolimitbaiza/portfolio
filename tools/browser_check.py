@@ -321,7 +321,7 @@ def run(pw, label, browser_type, **ctx):
     # The hero leads with the full-year results; the card lists its stack; About has the Now line.
     proof = about.text_content(".proof")              # includes the screen-reader values (the visible ones count up)
     check("Home page: hero shows the full-year results",
-          "€3.66 million" in proof and "plus €3.59 million" in proof and "84%" in proof, " ".join(proof.split())[:160])
+          "€3.78 million" in proof and "plus €3.72 million" in proof and "87%" in proof, " ".join(proof.split())[:160])
     check("Home page: AI Grid Trader card lists its stack", "JavaScript · Python" in about.inner_text("#work .project >> nth=0"))
     check("Home page: Now line in About", "new grad role" in about.inner_text("#about .now"))
     # Recruiter details: the new grad role in the hero and contact, the method, Pitwall's numbers, Skills.
