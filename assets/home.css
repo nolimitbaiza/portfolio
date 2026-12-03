@@ -774,6 +774,40 @@ body { font-family: var(--font-sans); font-optical-sizing: auto; }
 @media (prefers-reduced-motion: reduce) {
   @view-transition { navigation: none; }
 }
+/* Project morph: a project card's preview grows into the app on the project's page (the AI Grid Trader demo's
+   result card; Pitwall styles its own end in its app.css), and shrinks back into the card on the way home.
+   The inline script in each page's <head> names the two ends "morph" for that one navigation; the rest of
+   the page cross-fades as usual. The arriving end skips its own entrance, which the morph already is. */
+::view-transition-group(morph) {
+  animation-duration: 460ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-radius: var(--r-lg); overflow: clip;
+}
+/* The card's preview stays solid while it travels and dissolves into the app in the second half, by when the
+   page has drawn. The two always add up to full opacity (the pair blends additively). */
+::view-transition-old(morph) { animation: 460ms linear both morph-out; }
+::view-transition-new(morph) { animation: 460ms linear both morph-in; }
+@keyframes morph-out { 0%, 50% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes morph-in  { 0%, 50% { opacity: 0; } 100% { opacity: 1; } }
+[data-enter].was-morphed { animation: none; }
+.reveal-on [data-reveal]:has(> .was-morphed) { opacity: 1; transform: none; transition: none; }
+
+/* Project media settle as their card scrolls in: from slightly zoomed to their own size by the time the card
+   is a third of the way up the screen. Tied to scrolling, not time, so it runs only while the visitor
+   scrolls, and browsers without scroll-driven animations simply show the media at their own size.
+   `scale` composes with the hover zoom's `transform`. The timeline follows the card (--card), not the media
+   themselves: .project-media clips its contents, which makes it their nearest scroll container. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .project { view-timeline: --card block; }
+    .project-media img, .project-media .demo-loop {
+      transform-origin: 50% 50%;
+      animation: media-settle linear both;
+      animation-timeline: --card;
+      animation-range: entry 0% cover 35%;
+    }
+  }
+}
+@keyframes media-settle { from { scale: 1.07; } to { scale: 1; } }
 
 /* Printing (or "Save as PDF") never scrolls, so show every section and skip the motion. */
 @media print {

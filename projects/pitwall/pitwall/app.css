@@ -1142,6 +1142,11 @@ tr.is-picked td {
 }
 
 /* ---------- Loading, empty and error states ---------- */
+/* Export waits for the data (app.js enables it) */
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .status {
   padding: 80px var(--gutter);
   color: var(--muted);
@@ -1261,6 +1266,41 @@ tr.is-picked td {
   }
   .profile-banner {
     padding: 20px;
+  }
+}
+
+/* Project morph (the script in index.html's <head>): arriving from baizakisaev.com's home page, the
+   Pitwall card's preview grows into #workspace, and back. Timed like the rest of the site (its home.css). */
+::view-transition-group(morph) {
+  animation-duration: 460ms;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-radius: var(--r-lg);
+  overflow: clip;
+}
+/* The card's preview stays solid while it travels and dissolves into the dashboard in the second
+   half, by when the page has drawn. The two always add up to full opacity (they blend additively). */
+::view-transition-old(morph) {
+  animation: 460ms linear both morph-out;
+}
+::view-transition-new(morph) {
+  animation: 460ms linear both morph-in;
+}
+@keyframes morph-out {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes morph-in {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
   }
 }
 

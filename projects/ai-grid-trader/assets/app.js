@@ -1032,9 +1032,15 @@
   // Motion for a new scenario: the headline numbers rise into place and the chart draws in from
   // the left (style.css, "Motion"). Not for slider drags, which re-render every frame.
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  // Arriving from the home page, the result card grows out of the project card (the "project morph" in
+  // ai-grid-trader.html's <head> marks it .was-morphed) with its numbers already showing, so the first
+  // scenario keeps them rather than hiding them to rise again; the chart still draws in.
+  let morphedIn = true;
   function playScenarioMotion() {
     if (reduceMotion.matches) return;
-    $("kpis").querySelectorAll(".value").forEach((v, i) => { v.style.setProperty("--i", i); v.classList.add("bump"); });
+    const keepNumbers = morphedIn && $("result-card").classList.contains("was-morphed");
+    morphedIn = false;
+    if (!keepNumbers) $("kpis").querySelectorAll(".value").forEach((v, i) => { v.style.setProperty("--i", i); v.classList.add("bump"); });
     const chart = $("chart-main");
     chart.classList.remove("draw-in");
     void chart.offsetWidth;               // restart the animation

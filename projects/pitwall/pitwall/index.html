@@ -31,6 +31,49 @@
         }
       }
     </style>
+    <!-- Project morph: arriving from the home page of baizakisaev.com, its Pitwall card's preview grows
+         into the dashboard (#workspace), and shrinks back into the card on the way home. The element
+         marked data-morph="<the other page>" is named for that one navigation; the same script is in
+         the home page's <head> (portfolio repository). rel=expect holds the first frame until the
+         workspace has arrived. Elsewhere, and in the offline copy, it does nothing. -->
+    <script>
+      (function () {
+        if (!("onpagereveal" in window) || !window.navigation) return;
+        var named;
+        function path(u) {
+          return new URL(u, location.href).pathname.replace(/(index)?(\.html)?$/, "");
+        }
+        function pick(other, vt) {
+          if (named) {
+            named.style.viewTransitionName = "";
+            named = null;
+          }
+          if (!vt || !other) return;
+          var there = path(other),
+            els = document.querySelectorAll("[data-morph]");
+          for (var i = 0; i < els.length; i++)
+            if (path(els[i].getAttribute("data-morph")) === there) {
+              named = els[i];
+              break;
+            }
+          if (!named) return;
+          var el = named;
+          el.style.viewTransitionName = "morph";
+          el.classList.add("was-morphed");
+          vt.finished.finally(function () {
+            el.style.viewTransitionName = "";
+          });
+        }
+        addEventListener("pageswap", function (e) {
+          pick(e.activation && e.activation.entry.url, e.viewTransition);
+        });
+        addEventListener("pagereveal", function (e) {
+          var a = navigation.activation;
+          pick(a && a.from && a.from.url, e.viewTransition);
+        });
+      })();
+    </script>
+    <link rel="expect" href="#workspace" blocking="render" />
     <link rel="stylesheet" href="app.css" />
     <script src="vendor/chart.umd.js" defer></script>
     <script type="module" src="app.js"></script>
@@ -85,6 +128,7 @@
             class="btn"
             id="export"
             type="button"
+            disabled
             title="Download the table on this page as a CSV file"
           >
             <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
@@ -111,12 +155,12 @@
     </header>
 
     <main id="content" tabindex="-1">
-      <!-- Loading and error messages -->
-      <div id="status" role="status" class="status wrap">
-        Loading race results…
-      </div>
+      <!-- Shown instead of the page if the data can't be loaded -->
+      <div id="status" role="status" class="status wrap" hidden></div>
 
-      <div id="app" hidden>
+      <!-- The page's frame shows straight away; the toolbar and export wake up once the data is in
+           (app.js), and the dashboard replaces the loading message in #view. -->
+      <div id="app">
         <!-- Intro: what Pitwall is, and the way to its case study -->
         <section class="intro wrap" id="intro">
           <div>
@@ -154,59 +198,64 @@
         </section>
 
         <div class="wrap">
-          <!-- Hash-based navigation: app.js renders the view for each route -->
-          <nav class="views" aria-label="Views">
-            <a href="#dashboard" data-page="dashboard">Overview</a>
-            <a href="#profiles" data-page="profiles">Constructors</a>
-            <a href="#comparison" data-page="comparison">Compare</a>
-            <a href="#insights" data-page="insights">Insights</a>
-          </nav>
+          <!-- The dashboard itself: what the home page's Pitwall card shows, and where it grows into -->
+          <div id="workspace" data-morph="../">
+            <!-- Hash-based navigation: app.js renders the view for each route -->
+            <nav class="views" aria-label="Views">
+              <a href="#dashboard" data-page="dashboard">Overview</a>
+              <a href="#profiles" data-page="profiles">Constructors</a>
+              <a href="#comparison" data-page="comparison">Compare</a>
+              <a href="#insights" data-page="insights">Insights</a>
+            </nav>
 
-          <!-- Filters apply to every view; the constructor filter is shown on the overview only -->
-          <form class="toolbar" id="filter-form" aria-label="Filters">
-            <label class="field"
-              ><span>Season</span
-              ><select id="season"></select
-            ></label>
-            <label class="field" id="constructor-filter"
-              ><span>Constructor</span
-              ><select id="constructor">
-                <option value="all">All constructors</option>
-              </select></label
-            >
-            <!-- Points system: official, or every race re-scored with 2025 points -->
-            <fieldset class="field scoring-toggle">
-              <legend>Points</legend>
-              <div class="seg">
-                <label
-                  ><input
-                    type="radio"
-                    name="scoring"
-                    value="official"
-                    checked
-                  />Official</label
-                ><label
-                  ><input type="radio" name="scoring" value="rescored" />2025
-                  system</label
-                >
-              </div>
-            </fieldset>
-            <div id="coverage" class="coverage"></div>
-          </form>
-          <!-- Explains the re-scored points; shown only when "2025 system" is selected -->
-          <p id="scoring-note" class="scoring-note" hidden></p>
+            <!-- Filters apply to every view; the constructor filter is shown on the overview only -->
+            <form class="toolbar" id="filter-form" aria-label="Filters" inert>
+              <label class="field"
+                ><span>Season</span
+                ><select id="season"></select
+              ></label>
+              <label class="field" id="constructor-filter"
+                ><span>Constructor</span
+                ><select id="constructor">
+                  <option value="all">All constructors</option>
+                </select></label
+              >
+              <!-- Points system: official, or every race re-scored with 2025 points -->
+              <fieldset class="field scoring-toggle">
+                <legend>Points</legend>
+                <div class="seg">
+                  <label
+                    ><input
+                      type="radio"
+                      name="scoring"
+                      value="official"
+                      checked
+                    />Official</label
+                  ><label
+                    ><input type="radio" name="scoring" value="rescored" />2025
+                    system</label
+                  >
+                </div>
+              </fieldset>
+              <div id="coverage" class="coverage"></div>
+            </form>
+            <!-- Explains the re-scored points; shown only when "2025 system" is selected -->
+            <p id="scoring-note" class="scoring-note" hidden></p>
 
-          <!-- Heading of the current view -->
-          <section class="page-heading">
-            <p class="eyebrow-v2" id="eyebrow">Overview</p>
-            <h2 id="page-title">Constructor overview<span>.</span></h2>
-            <p id="page-description">
-              Follow the fight for the constructors’ championship.
-            </p>
-          </section>
+            <!-- Heading of the current view -->
+            <section class="page-heading">
+              <p class="eyebrow-v2" id="eyebrow">Overview</p>
+              <h2 id="page-title">Constructor overview<span>.</span></h2>
+              <p id="page-description">
+                Follow the fight for the constructors’ championship.
+              </p>
+            </section>
 
-          <!-- The active view is rendered here by app.js -->
-          <div id="view"></div>
+            <!-- The active view is rendered here by app.js -->
+            <div id="view">
+              <p class="status" role="status">Loading race results…</p>
+            </div>
+          </div>
 
           <footer class="site-footer">
             <span
