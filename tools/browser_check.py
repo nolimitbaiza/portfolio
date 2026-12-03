@@ -757,6 +757,8 @@ def run(pw, label, browser_type, **ctx):
         check("phone width: demo has no sideways scroll and keeps the case-study link",
               wide <= 0 and page.is_visible(".demo-header .nav-case"), f"{wide}px too wide")
         page.screenshot(path=str(SHOTS / "Chromium_phone.png"))
+    pitwall_app(browser, ctx, errors)
+    if label.startswith("Chromium"):
         page_transitions_with_slow_css(browser, ctx, errors)
         project_morph_and_media_zoom(browser, ctx, errors)
         motion_details(browser, ctx, errors)
@@ -829,6 +831,92 @@ def project_morph_and_media_zoom(browser, ctx, errors):
     calm.goto(URL, wait_until="networkidle")
     check("Home page: no media zoom with reduced motion",
           calm.evaluate("getComputedStyle(document.querySelector('.project-media img')).animationName") == "none")
+    calm.context.close()
+
+
+def pitwall_app(browser, ctx, errors):
+    """Pitwall's own motion (its docs/app.js), in the style of its tour video: the lines draw from
+    left to right, the headline numbers count up, the views rise in under a sliding switcher, the
+    season replay steps through the rounds, and a team card opens its profile. With reduced
+    motion, everything appears at once. Runs in every browser."""
+    def waited(tab, js, timeout=8000):
+        try:
+            tab.wait_for_function(js, timeout=timeout)
+            return True
+        except Exception:
+            return False
+
+    context = browser.new_context(service_workers="block", **ctx)
+    tab = context.new_page()
+    tab.on("pageerror", lambda e: errors.append(f"Pitwall: {e}"))
+    tab.goto(URL + "pitwall/#dashboard", wait_until="networkidle")
+    tab.wait_for_selector("#progress")
+    check("Pitwall: the championship chart draws in and ends whole",
+          waited(tab, "Chart.getChart(document.getElementById('progress')).$reveal.at === 1"))
+    tab.wait_for_timeout(1200)
+    counts = tab.evaluate("""[...document.querySelectorAll('#view .metric-value[data-value]')].map((e) =>
+        [e.textContent, Number(e.dataset.value).toLocaleString('en-US', { maximumFractionDigits: 1 })])""")
+    check("Pitwall: the headline numbers count up to their values",
+          len(counts) == 4 and all(a == b for a, b in counts), str(counts))
+
+    # A new view rises in (checked as soon as the hash change has been handled).
+    rising = tab.evaluate("""async () => {
+        const changed = new Promise((r) => addEventListener('hashchange', r, { once: true }));
+        document.querySelector('.views a[data-page="insights"]').click();
+        await changed;
+        return [...document.querySelectorAll('#view .panel')].filter((e) => e.getAnimations().length).length;
+    }""")
+    check("Pitwall: a new view's cards rise in", rising > 0, f"{rising} rising")
+    tab.wait_for_timeout(900)
+    pill = tab.evaluate("""(() => {
+        const t = document.querySelector('.views-thumb').getBoundingClientRect();
+        const a = document.querySelector('.views [aria-current="page"]').getBoundingClientRect();
+        return [Math.abs(t.left - a.left), Math.abs(t.width - a.width), a.width];
+    })()""")
+    check("Pitwall: the switcher's pill slides to the chosen view", pill[0] < 1.5 and pill[1] < 1.5, str(pill))
+
+    # The season replay: round by round, then back to the official top five on a second press.
+    tab.evaluate("location.hash = '#dashboard'")
+    tab.wait_for_selector("#replay")
+    tab.wait_for_timeout(1500)
+    names = "[...document.querySelectorAll('.standings.compact tbody tr td:nth-child(2)')].map((e) => e.textContent.trim())"
+    before = tab.evaluate(names)
+    tab.click("#replay")
+    started = waited(tab, "document.querySelector('.replay-round')?.textContent.startsWith('Round')", 5000)
+    first = tab.evaluate("document.querySelector('.replay-round')?.textContent")
+    tab.wait_for_timeout(1500)
+    later = tab.evaluate("document.querySelector('.replay-round')?.textContent")
+    rows = tab.evaluate(names)
+    tab.click("#replay")
+    tab.wait_for_timeout(800)
+    stopped = tab.evaluate("!document.querySelector('.replay-round')")
+    after = tab.evaluate(names)
+    check("Pitwall: the season replay steps through the rounds and stops on a second press",
+          started and first != later and len(rows) == 5 and stopped and after == before,
+          f"{first} -> {later}; {rows}; back to {after}")
+
+    # A team card opens its profile (growing into its banner where view transitions exist).
+    tab.evaluate("location.hash = '#profiles'")
+    card = tab.locator(".team-card").nth(1)
+    card.wait_for()
+    team = card.locator("h2").inner_text()
+    card.click()
+    opened = waited(tab, "location.hash.startsWith('#profiles/') && !!document.querySelector('.profile-banner')", 5000)
+    tab.wait_for_timeout(700)
+    check("Pitwall: a team card opens its profile", opened and tab.locator(".profile-banner h2").inner_text() == team,
+          f"{tab.evaluate('location.hash')} {team}")
+    context.close()
+
+    calm = browser.new_context(service_workers="block", reduced_motion="reduce", **ctx).new_page()
+    calm.on("pageerror", lambda e: errors.append(f"Pitwall (reduced motion): {e}"))
+    calm.goto(URL + "pitwall/#dashboard", wait_until="networkidle")
+    calm.wait_for_selector("#progress")
+    still = calm.evaluate("""[Chart.getChart(document.getElementById('progress')).$reveal.at,
+        document.getAnimations().length,
+        [...document.querySelectorAll('#view .metric-value[data-value]')].every((e) =>
+            e.textContent === Number(e.dataset.value).toLocaleString('en-US', { maximumFractionDigits: 1 }))]""")
+    check("Pitwall with reduced motion: charts, numbers and views appear at once",
+          still[0] == 1 and still[1] == 0 and still[2], str(still))
     calm.context.close()
 
 

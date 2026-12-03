@@ -94,7 +94,26 @@ let exportedRows = []; // rows written by the "Export results" CSV button
 let scoring = loadScoring(); // "official" or "rescored" (2025 points system)
 // Motion is skipped when the visitor asks for less of it (and in the media recordings).
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-let drawIn = !calm(); // charts draw in on the first render only; later ones are instant
+/**
+ * How each kind of render moves, in the style of the tour video (render() takes the name):
+ *   enter   a new view (first load, the view switcher, a team link): its heading and cards
+ *           rise in one after another, its charts draw and its numbers count up
+ *   open    a team card growing into its profile: as "enter", but the banner is the card
+ *   change  new numbers in the same view (season, constructor filter): the charts draw
+ *           again, the numbers count from their old values and the standings rows slide
+ *   rescore the same races under the other points system: numbers count, rows slide
+ *   none    theme switch, comparison picks, legend toggles: instant
+ */
+const MOTIONS = {
+  enter: { rise: true, draw: true, count: true, scroll: true },
+  open: { rise: true, draw: true, count: true, scroll: true },
+  change: { draw: true, count: true, slide: true },
+  rescore: { count: true, slide: true },
+  none: {},
+};
+let motion = MOTIONS.none; // how the render in progress moves
+let lastRoute = null; // the route drawn last, so numbers count from their old values in it
+let replay = null; // the season replay in progress, if any (playSeason)
 
 /* ---------- Points system ---------- */
 
@@ -139,13 +158,16 @@ const teamName = (t) => `
     <span class="team-stripe" style="--team:${color(t.id)}"></span>${escape(t.name)}
   </a>`;
 
-/** A headline number card, e.g. "Grand Prix wins: 24". */
+/**
+ * A headline number card, e.g. "Grand Prix wins: 24". A numeric value keeps
+ * its raw number in data-value, so it can count up to it (countMetrics).
+ */
 const metric = (label, value, detail, icon) => `
   <div class="metric">
     <div class="metric-label">
       ${label}<span class="metric-icon" aria-hidden="true">${icon}</span>
     </div>
-    <div class="metric-value">${value}</div>
+    <div class="metric-value"${typeof value === "number" ? ` data-value="${value}"` : ""}>${typeof value === "number" ? number(value) : value}</div>
     <div class="metric-detail">${detail}</div>
   </div>`;
 
@@ -170,12 +192,12 @@ const panel = (title, subtitle, body, extra = "") => `
  * A panel holding an empty <canvas>. The chart itself is drawn afterwards by
  * makeChart(); the PNG button and legend are wired up in render().
  */
-const chartPanel = (id, title, subtitle, extra = "") => `
+const chartPanel = (id, title, subtitle, extra = "", actions = "") => `
   <section class="panel ${extra}">
     ${panelHead(
       title,
       subtitle,
-      `<button class="small-button" data-chart="${id}" aria-label="Download ${title} as PNG">PNG</button>`,
+      `<div class="panel-actions">${actions}<button class="small-button" data-chart="${id}" aria-label="Download ${title} as PNG">PNG</button></div>`,
     )}
     <div class="chart-wrap">
       <canvas id="${id}" role="img" aria-label="${title}"></canvas>
@@ -284,17 +306,156 @@ function observationList() {
 /* ---------- Charts ---------- */
 
 /**
- * Creates a Chart.js chart on the canvas with the given ID, using the shared
- * dark theme, and builds clickable legend buttons that toggle each series.
+ * Line charts draw from left to right, race by race, as in the tour video:
+ * everything right of `state.at` (0 to 1 across the plot) is clipped away, and
+ * a dot rides the tip of each line. state.at = 1 shows the whole chart.
+ */
+const revealPlugin = (state) => ({
+  id: "reveal",
+  beforeDatasetsDraw(chart) {
+    if (state.at >= 1) return;
+    const { left, right } = chart.chartArea;
+    chart.ctx.save();
+    chart.ctx.beginPath();
+    chart.ctx.rect(0, 0, left + (right - left) * state.at, chart.height);
+    chart.ctx.clip();
+    state.clipped = true;
+  },
+  afterDatasetsDraw(chart) {
+    if (!state.clipped) return;
+    const g = chart.ctx;
+    g.restore();
+    state.clipped = false;
+    const { left, right } = chart.chartArea;
+    const x = left + (right - left) * state.at;
+    chart.data.datasets.forEach((d, i) => {
+      if (!chart.isDatasetVisible(i)) return;
+      const y = tipY(chart.getDatasetMeta(i).data, x);
+      if (y == null) return;
+      g.beginPath();
+      g.arc(x, y, 5.5, 0, 2 * Math.PI);
+      g.fillStyle = state.ring;
+      g.fill();
+      g.beginPath();
+      g.arc(x, y, 3.5, 0, 2 * Math.PI);
+      g.fillStyle = d.borderColor;
+      g.fill();
+    });
+  },
+});
+
+/** Height of a drawn line at x, following its curve; null where it has no value. */
+function tipY(points, x) {
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (p.skip) continue;
+    if (Math.abs(p.x - x) < 0.5) return p.y;
+    const q = points[i + 1];
+    if (!q || q.skip || x < p.x || x > q.x) continue;
+    // The segment is a cubic Bézier through the points' control points.
+    const t = (x - p.x) / (q.x - p.x);
+    const u = 1 - t;
+    const c1 = p.cp2y ?? p.y;
+    const c2 = q.cp1y ?? q.y;
+    return (
+      u * u * u * p.y +
+      3 * u * u * t * c1 +
+      3 * u * t * t * c2 +
+      t * t * t * q.y
+    );
+  }
+  return null;
+}
+
+/** Draws a line chart in over `ms`, after `delay` (cancelled if the chart goes away). */
+function sweep(chart, ms = 1200, delay = 220) {
+  const state = chart.$reveal;
+  let start;
+  const frame = (now) => {
+    if (!chart.canvas) return; // destroyed by a newer render
+    start ??= now + delay;
+    const t = Math.max(0, Math.min(1, (now - start) / ms));
+    state.at = t < 1 ? 0.5 - Math.cos(Math.PI * t) / 2 : 1;
+    chart.draw();
+    if (t < 1) state.raf = requestAnimationFrame(frame);
+  };
+  state.raf = requestAnimationFrame(frame);
+}
+
+/**
+ * Writes each bar's value at its end, travelling with the bar as it grows (as
+ * in the tour). Left out when the labels would run into each other.
+ */
+const barValues = {
+  id: "barValues",
+  afterDatasetsDraw(chart, args, options) {
+    const bars = [];
+    chart.data.datasets.forEach((d, i) => {
+      if (!chart.isDatasetVisible(i)) return;
+      chart.getDatasetMeta(i).data.forEach((bar, j) => {
+        if (d.data[j] == null) return;
+        const now = bar.getProps(["x", "y", "base"], false); // where it is now
+        const end = bar.getProps(["y", "base"], true);
+        // A value fades in as its bar starts to grow.
+        const full = Math.abs(end.base - end.y);
+        const grown = Math.abs(now.base - now.y);
+        bars.push({
+          x: now.x,
+          y: now.y,
+          alpha: full < 1 ? 1 : Math.min(1, (grown / full) * 3),
+          text: (d.format ?? number)(d.data[j]),
+        });
+      });
+    });
+    if (!bars.length) return;
+    const g = chart.ctx;
+    g.save();
+    g.font = `600 11.5px ${Chart.defaults.font.family}`;
+    const xs = bars.map((b) => b.x).sort((a, b) => a - b);
+    const room = Math.min(...xs.slice(1).map((x, i) => x - xs[i]));
+    if (bars.every((b) => g.measureText(b.text).width <= room - 4)) {
+      g.fillStyle = options.color;
+      g.textAlign = "center";
+      g.textBaseline = "bottom";
+      for (const b of bars) {
+        g.globalAlpha = b.alpha;
+        g.fillText(b.text, b.x, b.y - 5);
+      }
+    }
+    g.restore();
+  },
+};
+
+/** Bars rise one after another (once), as on the tour's slides. */
+const growBars = (count) => ({
+  duration: 800,
+  easing: "easeOutQuart",
+  delay: (ctx) =>
+    ctx.type === "data" && ctx.mode === "default"
+      ? 180 + ctx.dataIndex * Math.min(110, 900 / count) + ctx.datasetIndex * 60
+      : 0,
+  // Later updates (legend toggles, PNG export) are instant again.
+  onComplete: ({ chart }) => (chart.options.animation = false),
+});
+
+/**
+ * Creates a Chart.js chart on the canvas with the given ID, in the style of
+ * the tour video, and builds clickable legend buttons that toggle each series.
+ * Line charts draw from left to right and bars grow when the render calls for
+ * it (motion.draw); otherwise the chart appears at once.
  */
 function makeChart(id, type, labels, datasets, options = {}) {
+  const lines = type === "line";
+  const reveal = { at: lines && motion.draw ? 0 : 1, ring: token("--surface") };
   const chart = new Chart($(id), {
     type,
     data: { labels, datasets },
+    plugins: [lines ? revealPlugin(reveal) : barValues],
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      animation: drawIn ? { duration: 700, easing: "easeOutCubic" } : false,
+      animation: !lines && motion.draw ? growBars(labels.length) : false,
+      layout: { padding: { top: lines ? 6 : 20 } }, // room for the bar values
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false }, // replaced by the HTML legend below
@@ -305,30 +466,33 @@ function makeChart(id, type, labels, datasets, options = {}) {
           bodyColor: token("--bg"),
           cornerRadius: 10,
         },
+        barValues: { color: token("--ink") },
       },
       scales: {
         x: {
           grid: { display: false },
           ticks: {
             color: token("--muted"),
-            font: { size: 11 },
+            font: { size: lines ? 12 : 11 }, // bars: team names, kept small enough to fit
             maxRotation: 0,
             autoSkip: true,
             maxTicksLimit: 8,
           },
-          border: { display: false },
+          border: { color: token("--line") },
         },
         y: {
           beginAtZero: true,
           grid: { color: token("--line"), drawTicks: false },
-          ticks: { color: token("--muted"), padding: 10, font: { size: 11 } },
+          ticks: { color: token("--muted"), padding: 10, font: { size: 12 } },
           border: { display: false },
         },
       },
       ...options,
     },
   });
+  chart.$reveal = reveal;
   charts.push(chart);
+  if (reveal.at < 1) sweep(chart);
 
   // Accessible legend: one toggle button per data series.
   const legend = $(`${id}-legend`);
@@ -340,7 +504,7 @@ function makeChart(id, type, labels, datasets, options = {}) {
           : d.backgroundColor;
         return `
           <button class="small-button" data-toggle-chart="${id}" data-series="${i}" aria-pressed="true">
-            <span class="swatch" style="--team:${swatch}"></span>${escape(d.label)}
+            <span class="swatch${lines ? " line" : ""}" style="--team:${swatch}"></span>${escape(d.label)}
           </button>`;
       })
       .join("");
@@ -357,10 +521,16 @@ function line(id, labels, series) {
       data: s.values,
       borderColor: color(s.id),
       backgroundColor: color(s.id),
-      borderWidth: 2,
-      pointRadius: labels.length > 30 ? 0 : 2, // hide dots on long histories
+      borderWidth: 2.5,
+      // No dots, as in the tour, except on a value with no neighbours (it has no line).
+      pointRadius: (ctx) =>
+        ctx.dataset.data[ctx.dataIndex] != null &&
+        ctx.dataset.data[ctx.dataIndex - 1] == null &&
+        ctx.dataset.data[ctx.dataIndex + 1] == null
+          ? 3
+          : 0,
       pointHoverRadius: 5,
-      tension: 0.18,
+      tension: 0.2,
       spanGaps: false,
     })),
   );
@@ -376,15 +546,17 @@ function pointsChart(id, ids) {
   );
 }
 
-/** Bar chart with a single dataset (one bar per label). */
-function barChart(id, labels, label, values, colours, borderColor) {
+/** Bar chart with a single dataset (one bar per label); `format` writes the values on the bars. */
+function barChart(id, labels, label, values, colours, borderColor, format) {
   makeChart(id, "bar", labels, [
     {
       label,
       data: values,
       backgroundColor: colours,
       borderColor,
-      borderRadius: 3,
+      borderRadius: 4,
+      maxBarThickness: 56,
+      format,
     },
   ]);
 }
@@ -402,7 +574,7 @@ function dashboard() {
   const metrics = [
     metric(
       rescored() ? "Points · 2025 system" : "Championship points",
-      number(sum("points")),
+      sum("points"),
       id === "all"
         ? `Across <em>${all.length} constructors</em>`
         : rescored()
@@ -412,19 +584,19 @@ function dashboard() {
     ),
     metric(
       "Grand Prix wins",
-      number(sum("wins")),
+      sum("wins"),
       "Race victories · sprints excluded",
       "⚑",
     ),
     metric(
       "Podium finishes",
-      number(sum("podiums")),
+      sum("podiums"),
       "Top-three Grand Prix finishes",
       "▥",
     ),
     metric(
       "Grands Prix",
-      number(id === "all" ? season.races : (teams[0]?.races ?? 0)),
+      id === "all" ? season.races : (teams[0]?.races ?? 0),
       `Of ${season.scheduled} scheduled rounds`,
       "▦",
     ),
@@ -439,7 +611,15 @@ function dashboard() {
   $("view").innerHTML = `
     <div class="metrics">${metrics.join("")}</div>
     <div class="grid-main">
-      ${chartPanel("progress", "Championship progression", `Cumulative ${rescored() ? "points (2025 system)" : "official points"} after each Grand Prix`)}
+      ${chartPanel(
+        "progress",
+        "Championship progression",
+        `Cumulative ${rescored() ? "points (2025 system)" : "official points"} after each Grand Prix`,
+        "",
+        season.races > 1
+          ? `<button class="small-button replay-button" id="replay" type="button" title="Play the season one round at a time"><span class="replay-icon" aria-hidden="true"></span><span class="replay-label">Replay</span></button>`
+          : "",
+      )}
       ${panel("Constructor standings", `${year} season · top five constructors`, topFive)}
     </div>
     <div class="bottom-grid">
@@ -452,6 +632,7 @@ function dashboard() {
     "progress",
     teams.slice(0, 5).map((t) => t.id),
   );
+  $("replay")?.addEventListener("click", playSeason);
   const leaders = teams.slice(0, 6);
   makeChart(
     "wins",
@@ -463,14 +644,14 @@ function dashboard() {
         data: leaders.map((t) => t.wins),
         backgroundColor: token("--accent"),
         borderColor: token("--accent"),
-        borderRadius: 3,
+        borderRadius: 4,
       },
       {
         label: "Podiums",
         data: leaders.map((t) => t.podiums),
         backgroundColor: token("--muted"),
         borderColor: token("--muted"),
-        borderRadius: 3,
+        borderRadius: 4,
       },
     ],
   );
@@ -528,6 +709,7 @@ function profiles(id) {
     $("team-search").addEventListener("input", (event) =>
       draw(event.target.value),
     );
+    $("team-grid").addEventListener("click", openTeam);
     // Results update live, so pressing Enter must not reload the page.
     $("team-search-form").addEventListener("submit", (event) =>
       event.preventDefault(),
@@ -574,16 +756,11 @@ function profiles(id) {
         : "Completed seasons since 1958",
       "◈",
     ),
-    metric(
-      "Grand Prix wins",
-      number(p.wins),
-      "Across the available archive",
-      "⚑",
-    ),
-    metric("Podiums", number(p.podiums), "Grand Prix top-three finishes", "▥"),
+    metric("Grand Prix wins", p.wins, "Across the available archive", "⚑"),
+    metric("Podiums", p.podiums, "Grand Prix top-three finishes", "▥"),
     metric(
       "Race appearances",
-      number(p.races),
+      p.races,
       "Unique constructor race weekends",
       "▦",
     ),
@@ -791,6 +968,7 @@ function analytics() {
     teams.map((t) => t.share),
     teams.map((t) => color(t.id)),
     "transparent",
+    (v) => `${Math.round(v)}%`,
   );
 
   // Points share of this season's top five over the previous 15 seasons.
@@ -835,29 +1013,36 @@ const titles = {
 };
 
 /**
- * Re-renders with the standings rows sliding from their old places to their new
- * ones (and the points bars growing or shrinking), so a change of season or
- * points system shows who moved. Rows of teams that were not shown before fade in.
+ * Runs `update` (which redraws standings tables) with each row sliding from
+ * its old place to its new one and its points bar growing or shrinking, so a
+ * change of season, points system or race (the replay) shows who moved. Rows
+ * of teams that were not shown before fade in.
  */
-function renderSliding() {
-  if (calm()) return render();
-  // Each row's offset within its table and its bar width, keyed by table and team.
+function slideRows(update, ms = 480) {
+  if (calm()) return update();
+  // Each row's offset within its table and its bar's width, keyed by table and team.
+  // Both are measured as drawn, so a slide that is still running carries on smoothly.
   const measure = () => {
     const rows = new Map();
     document.querySelectorAll(".standings tbody").forEach((body, i) => {
       const top = body.getBoundingClientRect().top;
-      body.querySelectorAll("tr[data-team]").forEach((row) =>
+      body.querySelectorAll("tr[data-team]").forEach((row) => {
+        const bar = row.querySelector(".bar-fill");
         rows.set(`${i}/${row.dataset.team}`, {
           row,
           y: row.getBoundingClientRect().top - top,
-          bar: row.querySelector(".bar-fill")?.style.width,
-        }),
-      );
+          bar:
+            bar &&
+            (bar.getBoundingClientRect().width /
+              bar.parentElement.getBoundingClientRect().width) *
+              100,
+        });
+      });
     });
     return rows;
   };
   const before = measure();
-  render();
+  update();
   const ease = "cubic-bezier(0.2, 0.8, 0.2, 1)";
   for (const [key, now] of measure()) {
     const old = before.get(key);
@@ -874,20 +1059,149 @@ function renderSliding() {
     if (Math.abs(dy) >= 1)
       now.row.animate(
         [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
-        { duration: 480, easing: ease },
+        { duration: ms, easing: ease },
       );
     const bar = now.row.querySelector(".bar-fill");
-    if (bar && old.bar && old.bar !== bar.style.width)
-      bar.animate([{ width: old.bar }, { width: bar.style.width }], {
-        duration: 480,
+    if (
+      bar &&
+      old.bar != null &&
+      Math.abs(old.bar - parseFloat(bar.style.width)) > 0.3
+    )
+      bar.animate([{ width: `${old.bar}%` }, { width: bar.style.width }], {
+        duration: ms,
         easing: ease,
       });
   }
 }
 
-/** Reads the URL hash, updates the page chrome and draws the matching view. */
-function render() {
-  charts.forEach((c) => c.destroy());
+/** The headline numbers of the current view, in order. */
+const metricValues = () =>
+  [...document.querySelectorAll("#view .metric-value[data-value]")].map((el) =>
+    Number(el.dataset.value),
+  );
+
+/** Counts each headline number up to its value, from its old value (or from zero). */
+function countMetrics(old) {
+  document
+    .querySelectorAll("#view .metric-value[data-value]")
+    .forEach((el, i) => {
+      const to = Number(el.dataset.value);
+      const from = old?.[i] ?? 0;
+      if (from === to) return;
+      const whole = Number.isInteger(from) && Number.isInteger(to);
+      const show = (v) => (el.textContent = number(whole ? Math.round(v) : v));
+      show(from);
+      let start;
+      const frame = (now) => {
+        if (!el.isConnected) return;
+        start ??= now;
+        const t = Math.min(1, (now - start) / 800);
+        if (t < 1) {
+          show(from + (to - from) * (1 - (1 - t) ** 3));
+          requestAnimationFrame(frame);
+        } else el.textContent = number(to);
+      };
+      requestAnimationFrame(frame);
+    });
+}
+
+/**
+ * Brings the view in like one of the tour's slides: the heading, then each
+ * card in turn, rising a little as it fades in. `skip` is left still.
+ */
+function rise(withHeading, skip) {
+  const parts = (el) =>
+    el.matches(".grid-main, .bottom-grid, #compare-content, .team-grid")
+      ? [...el.children].flatMap(parts)
+      : [el];
+  const heading = withHeading
+    ? [$("eyebrow"), $("page-title"), $("page-description")]
+    : [];
+  const cards = [...$("view").children]
+    .flatMap(parts)
+    .filter((el) => el !== skip);
+  [...heading, ...cards].forEach((el, i) =>
+    el.animate(
+      [
+        { opacity: 0, transform: "translateY(14px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      {
+        duration: 520,
+        delay: Math.min(i, 9) * 60,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "backwards",
+      },
+    ),
+  );
+}
+
+/**
+ * The view switcher's highlight: one pill that slides (and stretches) from the
+ * old view to the new one, like the tour's progress dots.
+ */
+function placeThumb(animate) {
+  const views = document.querySelector(".views");
+  let thumb = views.querySelector(".views-thumb");
+  if (!thumb) {
+    thumb = document.createElement("span");
+    thumb.className = "views-thumb";
+    thumb.setAttribute("aria-hidden", "true");
+    views.prepend(thumb);
+    views.classList.add("has-thumb");
+    // Link widths change with the window and once the fonts arrive.
+    new ResizeObserver(() => placeThumb(false)).observe(views);
+    document.fonts?.ready.then(() => placeThumb(false));
+  }
+  const link = views.querySelector('[aria-current="page"]');
+  if (!link) return;
+  if (!animate) thumb.classList.add("is-instant");
+  thumb.style.setProperty("--x", `${link.offsetLeft}px`);
+  thumb.style.setProperty("--y", `${link.offsetTop}px`);
+  thumb.style.setProperty("--w", `${link.offsetWidth}px`);
+  thumb.style.setProperty("--h", `${link.offsetHeight}px`);
+  if (!animate) {
+    void thumb.offsetWidth; // apply the new place before transitions come back
+    thumb.classList.remove("is-instant");
+  }
+}
+
+/**
+ * Reads the URL hash, updates the page chrome and draws the matching view,
+ * moving as `how` says (see MOTIONS).
+ */
+function render(how = "none") {
+  stopReplay();
+  const first = lastRoute === null;
+  motion = calm() ? MOTIONS.none : MOTIONS[how];
+  const old = location.hash === lastRoute ? metricValues() : null;
+  if (motion.slide) slideRows(paint);
+  else paint();
+  lastRoute = location.hash;
+
+  if (motion.count) countMetrics(old);
+  // Arriving from the home page, the dashboard is the card growing into it: no rise then.
+  const morphed = first && $("workspace").classList.contains("was-morphed");
+  if (motion.rise && !morphed)
+    rise(!first, how === "open" && document.querySelector(".profile-banner"));
+  // A team link far down a table: show the new view from its heading.
+  if (motion.scroll && !first) {
+    const header = document.querySelector(".site-header").offsetHeight;
+    const top =
+      document.querySelector(".page-heading").getBoundingClientRect().top -
+      header -
+      16;
+    if (top < 0) window.scrollBy({ top, behavior: "instant" });
+  }
+  placeThumb(!first && !calm());
+}
+
+/** Draws the page chrome and the view for the current hash (see render). */
+function paint() {
+  charts.forEach((c) => {
+    cancelAnimationFrame(c.$reveal.raf);
+    c.destroy();
+  });
   charts = [];
   const [route, rawId] = location.hash.slice(1).split("/");
   page = Object.hasOwn(titles, route) ? route : "dashboard";
@@ -931,7 +1245,159 @@ function render() {
     .forEach((button) =>
       button.addEventListener("click", () => toggleSeries(button)),
     );
-  drawIn = false; // only the first view draws its charts in
+}
+
+/* ---------- Team card to profile ---------- */
+
+/**
+ * A team card grows into the profile it opens (a same-page view transition):
+ * the card becomes the profile's banner while the rest of the page fades over.
+ * Without view transitions, or with reduced motion, the link just opens.
+ */
+function openTeam(event) {
+  const card = event.target.closest(".team-card");
+  if (
+    !card ||
+    event.button ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    calm() ||
+    !document.startViewTransition
+  )
+    return;
+  event.preventDefault();
+  card.style.viewTransitionName = "team";
+  const transition = document.startViewTransition(() => {
+    card.style.viewTransitionName = "";
+    history.pushState(null, "", card.getAttribute("href"));
+    render("open");
+    const banner = document.querySelector(".profile-banner");
+    if (banner) banner.style.viewTransitionName = "team";
+  });
+  transition.finished.finally(() => {
+    const banner = document.querySelector(".profile-banner");
+    if (banner) banner.style.viewTransitionName = "";
+  });
+}
+
+/* ---------- Season replay ---------- */
+
+/**
+ * Plays the selected season one round at a time on the overview: the
+ * progression lines extend race by race, a counter names the round, and the
+ * top-five table re-sorts after every round, its points bars growing towards
+ * the final totals. Pressing the button again (or any new render) stops it.
+ */
+function playSeason() {
+  if (replay) return finishReplay();
+  const chart = charts.find((c) => c.canvas.id === "progress");
+  const body = document.querySelector(".standings.compact tbody");
+  const all = stats(year);
+  const { races, series } = progression(
+    data,
+    year,
+    all.map((t) => t.id),
+    scoring,
+  );
+  if (!chart || !body || races.length < 2) return;
+  cancelAnimationFrame(chart.$reveal.raf); // a draw-in still running
+  const team = new Map(all.map((t) => [t.id, t]));
+  const finalRank = new Map(all.map((t, i) => [t.id, i]));
+  const maxPoints = Math.max(1, ...all.map((t) => t.points ?? 0));
+  const last = races.length - 1;
+  const step = Math.max(160, Math.min(420, 7000 / last)); // ms per round
+  const label = document.createElement("div");
+  label.className = "replay-round";
+  label.setAttribute("aria-hidden", "true");
+  chart.canvas.parentElement.append(label);
+  chart.options.plugins.tooltip.enabled = false;
+  const button = $("replay");
+  button.classList.add("is-playing");
+  button.querySelector(".replay-label").textContent = "Stop";
+
+  // The top five after round i, by points so far (ties: the final order).
+  const showRound = (i) => {
+    const race = races[i];
+    label.textContent = `Round ${race.round} of ${races.at(-1).round} · ${race.name.replace(" Grand Prix", "")}`;
+    const rows = series
+      .filter((s) => s.values[i] != null)
+      .sort(
+        (a, b) =>
+          b.values[i] - a.values[i] ||
+          finalRank.get(a.id) - finalRank.get(b.id),
+      )
+      .slice(0, 5)
+      .map((s, n) =>
+        standingsRow(
+          {
+            ...team.get(s.id),
+            rank: n + 1,
+            points: s.values[i],
+            excluded: false,
+          },
+          true,
+          maxPoints,
+        ),
+      );
+    slideRows(
+      () => (body.innerHTML = rows.join("")),
+      Math.min(480, step * 1.3),
+    );
+  };
+
+  const run = { chart, body, label, round: -1, all };
+  replay = run;
+  let start;
+  const frame = (now) => {
+    if (replay !== run) return;
+    start ??= now;
+    let f = Math.min(1, (now - start) / (step * last));
+    if (calm()) f = Math.floor(f * last) / last; // round by round, without the glide
+    chart.$reveal.at = f;
+    chart.draw();
+    const round = Math.min(last, Math.floor(f * last + 1e-6));
+    if (round !== run.round) showRound((run.round = round));
+    if (f < 1) run.raf = requestAnimationFrame(frame);
+    else setTimeout(() => replay === run && finishReplay(), 900);
+  };
+  run.raf = requestAnimationFrame(frame);
+}
+
+/** Ends the replay: the whole chart, the official top five and the button back. */
+function finishReplay() {
+  const run = replay;
+  stopReplay();
+  if (!run?.chart.canvas) return;
+  run.chart.$reveal.at = 1;
+  run.chart.options.plugins.tooltip.enabled = true;
+  run.chart.update("none");
+  slideRows(() => {
+    run.body.innerHTML = run.all
+      .slice(0, 5)
+      .map((t) =>
+        standingsRow(
+          t,
+          true,
+          Math.max(1, ...run.all.map((r) => r.points ?? 0)),
+        ),
+      )
+      .join("");
+  });
+}
+
+/** Stops a replay in progress without redrawing anything (a new render follows). */
+function stopReplay() {
+  if (!replay) return;
+  cancelAnimationFrame(replay.raf);
+  replay.label.remove();
+  const button = $("replay");
+  if (button) {
+    button.classList.remove("is-playing");
+    button.querySelector(".replay-label").textContent = "Replay";
+  }
+  replay = null;
 }
 
 /* ---------- Exports and chart controls ---------- */
@@ -1105,9 +1571,9 @@ async function init() {
       year = Number($("season").value);
       selected = null;
       updateConstructors();
-      renderSliding();
+      render("change");
     });
-    $("constructor").addEventListener("change", render);
+    $("constructor").addEventListener("change", () => render("change"));
     // Points system: official or re-scored with today's (2025) points.
     // Each points list stays on one line (class "nowrap") so numbers never split.
     $("scoring-note").innerHTML =
@@ -1120,14 +1586,14 @@ async function init() {
         scoring = input.value;
         saveScoring();
         updateConstructors();
-        renderSliding();
+        render("rescore");
       });
     $("export").addEventListener("click", exportCsv);
-    window.addEventListener("hashchange", render);
+    window.addEventListener("hashchange", () => render("enter"));
 
     $("filter-form").inert = false;
     $("export").disabled = false;
-    render();
+    render("enter");
   } catch (error) {
     // Show a readable message instead of an empty page.
     $("app").hidden = true;

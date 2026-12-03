@@ -479,6 +479,37 @@ input {
     0 1px 2px rgb(0 0 0 / 0.08),
     var(--highlight);
 }
+/* With JavaScript, the highlight is one pill that slides and stretches to the chosen view
+   (app.js, placeThumb), like the tour's progress dots. */
+.views.has-thumb {
+  position: relative;
+  isolation: isolate;
+}
+.views.has-thumb a[aria-current="page"] {
+  background: transparent;
+  box-shadow: none;
+}
+.views-thumb {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: var(--w, 0);
+  height: var(--h, 0);
+  translate: var(--x, 0) var(--y, 0);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    var(--highlight);
+  pointer-events: none;
+  transition:
+    translate 420ms var(--ease-out),
+    width 420ms var(--ease-out);
+}
+.views-thumb.is-instant {
+  transition: none;
+}
 
 /* ---------- Filters: one card with the season, team and points system ---------- */
 .toolbar {
@@ -721,6 +752,51 @@ select {
   height: 9px;
   border-radius: 50%;
   background: var(--team);
+}
+/* Line charts: the legend shows a short stroke of each line, as in the tour */
+.swatch.line {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+/* ---------- Season replay (app.js, playSeason) ---------- */
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.replay-button.is-playing {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent);
+}
+/* A play triangle, or a stop square while the season plays */
+.replay-icon {
+  width: 0;
+  height: 0;
+  border-block: 4.5px solid transparent;
+  border-inline-start: 7px solid currentColor;
+}
+.replay-button.is-playing .replay-icon {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: 1.5px;
+  background: currentColor;
+}
+.replay-round {
+  position: absolute;
+  top: 0;
+  left: 48px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink);
+  font: 500 0.75rem/1.4 var(--font-mono);
+  letter-spacing: 0.02em;
+  pointer-events: none;
 }
 
 /* ---------- Tables ---------- */
@@ -1311,6 +1387,32 @@ tr.is-picked td {
   100% {
     opacity: 1;
   }
+}
+
+/* A team card growing into its profile's banner (app.js, openTeam), timed like the project morph.
+   The box itself is the card's surface, so the card visibly grows while its text crosses over. */
+::view-transition-group(team) {
+  animation-duration: 460ms;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-radius: var(--r-lg);
+  overflow: clip;
+  background: var(--surface);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  box-shadow: var(--elev-2);
+}
+::view-transition-old(team) {
+  animation: 460ms linear both morph-out;
+}
+::view-transition-new(team) {
+  animation: 460ms linear both morph-in;
+}
+/* The box grows; the card and banner keep their own size (anchored top left) as they cross */
+::view-transition-old(team),
+::view-transition-new(team) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
 }
 
 /* Respect the visitor's reduced-motion setting */
