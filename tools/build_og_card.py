@@ -47,7 +47,7 @@ h1 em {{ font-style: normal; text-decoration: underline; text-decoration-color: 
   <div><div class="name">Baizak Isaev</div>
   <div class="role">Computer Science · North American University · Class of 2027</div></div></div>
 <h1>I build software that helps batteries put more <em>solar and wind</em> on the grid.</h1>
-<div class="seek"><i></i>Looking for a new grad role in energy software</div>
+<div class="seek"><i></i>Looking for New Grad Software Engineering positions</div>
 <div class="foot">
   <div class="stats">
     <div class="stat">AI Grid Trader: <b>€3.78M</b> a year in Germany</div>

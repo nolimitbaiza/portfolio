@@ -323,11 +323,11 @@ def run(pw, label, browser_type, **ctx):
     check("Home page: hero shows the full-year results",
           "€3.78 million" in proof and "plus €3.72 million" in proof and "87%" in proof, " ".join(proof.split())[:160])
     check("Home page: AI Grid Trader card lists its stack", "JavaScript · Python" in about.inner_text("#work .project >> nth=0"))
-    check("Home page: Now line in About", "new grad role" in about.inner_text("#about .now"))
-    # Recruiter details: the new grad role in the hero and contact, the method, Pitwall's numbers, Skills.
-    check("Home page: hero status and contact say new grad role",
-          "new grad role" in about.inner_text(".hero .status")
-          and "new grad role" in about.inner_text("#contact .contact-lede"))
+    check("Home page: Now line in About", "New Grad Software Engineering positions" in about.inner_text("#about .now"))
+    # Recruiter details: the positions wanted in the hero and contact, the method, Pitwall's numbers, Skills.
+    check("Home page: hero status and contact name the positions wanted",
+          "New Grad Software Engineering positions" in about.inner_text(".hero .status")
+          and "New Grad Software Engineering positions" in about.inner_text("#contact .contact-lede"))
     check("Home page: AI Grid Trader card names its method", "dynamic programming" in about.inner_text("#work .project >> nth=0"))
     f1 = about.inner_text("#work .project >> nth=1")
     check("Home page: Pitwall card has its coverage, finding and stack",
