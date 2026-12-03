@@ -114,6 +114,7 @@ const MOTIONS = {
 let motion = MOTIONS.none; // how the render in progress moves
 let lastRoute = null; // the route drawn last, so numbers count from their old values in it
 let replay = null; // the season replay in progress, if any (playSeason)
+let waiting = []; // motion waiting for its part of the page to scroll into view (whenSeen)
 
 /* ---------- Points system ---------- */
 
@@ -307,6 +308,59 @@ function observationList() {
 
 /* ---------- Charts ---------- */
 
+/* ---------- Motion that waits until it is seen ---------- */
+
+/**
+ * Runs `run(seen)` for each of `targets` once it scrolls into view, the way the
+ * sections of AI Grid Trader and the case studies reveal (with the same margin:
+ * the bottom 8% of the window does not count yet). Targets that come into view
+ * together arrive in one call, in page order, so they can be staggered. A new
+ * render drops whatever still waits; printing runs it at once (run(seen, true)).
+ */
+function whenSeen(targets, run) {
+  targets = [].concat(targets).filter(Boolean);
+  if (!targets.length) return;
+  if (!("IntersectionObserver" in window)) return run(targets, true);
+  const wait = { left: new Set(targets), run };
+  wait.io = new IntersectionObserver(
+    (entries) => {
+      const now = new Set(
+        entries.filter((e) => e.isIntersecting).map((e) => e.target),
+      );
+      const seen = targets.filter((t) => now.has(t) && wait.left.has(t));
+      if (!seen.length) return;
+      for (const t of seen) {
+        wait.left.delete(t);
+        wait.io.unobserve(t);
+      }
+      if (!wait.left.size) {
+        wait.io.disconnect();
+        waiting = waiting.filter((w) => w !== wait);
+      }
+      run(seen, false);
+    },
+    { rootMargin: "0px 0px -8% 0px" },
+  );
+  for (const t of targets) wait.io.observe(t);
+  waiting.push(wait);
+}
+
+/** Drops the motion still waiting to be seen (its page is being replaced). */
+function stopWaiting() {
+  for (const w of waiting) w.io.disconnect();
+  waiting = [];
+}
+
+/** Finishes, without motion, everything still waiting (before printing). */
+function finishWaiting() {
+  const all = waiting;
+  waiting = [];
+  for (const w of all) {
+    w.io.disconnect();
+    if (w.left.size) w.run([...w.left], true);
+  }
+}
+
 /**
  * Line charts draw from left to right, race by race, as in the tour video:
  * everything right of `state.at` (0 to 1 across the plot) is clipped away, and
@@ -372,6 +426,7 @@ function tipY(points, x) {
 /** Draws a line chart in over `ms`, after `delay` (cancelled if the chart goes away). */
 function sweep(chart, ms = 1200, delay = 220) {
   const state = chart.$reveal;
+  if (state.done) return; // already shown whole (a PNG export)
   let start;
   const frame = (now) => {
     if (!chart.canvas) return; // destroyed by a newer render
@@ -456,7 +511,7 @@ function makeChart(id, type, labels, datasets, options = {}) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      animation: !lines && motion.draw ? growBars(labels.length) : false,
+      animation: false, // the draw-in starts once the chart is seen (below)
       layout: { padding: { top: lines ? 6 : 20 } }, // room for the bar values
       interaction: { mode: "index", intersect: false },
       plugins: {
@@ -494,7 +549,24 @@ function makeChart(id, type, labels, datasets, options = {}) {
   });
   chart.$reveal = reveal;
   charts.push(chart);
-  if (reveal.at < 1) sweep(chart);
+  // The draw-in waits until the chart scrolls into view: lines sweep across,
+  // bars start flat (their reset state) and grow one after another.
+  if (motion.draw && !lines) {
+    chart.reset();
+    chart.draw();
+  }
+  if (motion.draw)
+    whenSeen(chart.canvas, (seen, instant) => {
+      if (!chart.canvas) return;
+      if (lines && !instant) sweep(chart);
+      else if (lines) {
+        reveal.at = 1;
+        chart.draw();
+      } else {
+        chart.options.animation = instant ? false : growBars(labels.length);
+        chart.update();
+      }
+    });
 
   // Accessible legend: one toggle button per data series.
   const legend = $(`${id}-legend`);
@@ -1019,9 +1091,10 @@ const titles = {
  * Runs `update` (which redraws standings tables) with each row sliding from
  * its old place to its new one and its points bar growing or shrinking, so a
  * change of season, points system or race (the replay) shows who moved. Rows
- * of teams that were not shown before fade in.
+ * of teams that were not shown before fade in. A table out of view waits until
+ * it is scrolled to.
  */
-function slideRows(update, ms = 480) {
+function slideRows(update, ms = 480, wait = true) {
   if (calm()) return update();
   // Each row's offset within its table and its bar's width, keyed by table and team.
   // Both are measured as drawn, so a slide that is still running carries on smoothly.
@@ -1047,22 +1120,34 @@ function slideRows(update, ms = 480) {
   const before = measure();
   update();
   const ease = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+  const moves = new Map(); // each table's animations, so they can wait to be seen
+  const add = (row, animation) => {
+    const body = row.parentElement;
+    if (!moves.has(body)) moves.set(body, []);
+    moves.get(body).push(animation);
+  };
   for (const [key, now] of measure()) {
     const old = before.get(key);
     if (!old) {
-      now.row.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: 320,
-        delay: 120,
-        easing: "linear",
-        fill: "backwards",
-      });
+      add(
+        now.row,
+        now.row.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 320,
+          delay: 120,
+          easing: "linear",
+          fill: "backwards",
+        }),
+      );
       continue;
     }
     const dy = old.y - now.y;
     if (Math.abs(dy) >= 1)
-      now.row.animate(
-        [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
-        { duration: ms, easing: ease },
+      add(
+        now.row,
+        now.row.animate(
+          [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+          { duration: ms, easing: ease },
+        ),
       );
     const bar = now.row.querySelector(".bar-fill");
     if (
@@ -1070,11 +1155,23 @@ function slideRows(update, ms = 480) {
       old.bar != null &&
       Math.abs(old.bar - parseFloat(bar.style.width)) > 0.3
     )
-      bar.animate([{ width: `${old.bar}%` }, { width: bar.style.width }], {
-        duration: ms,
-        easing: ease,
-      });
+      add(
+        now.row,
+        bar.animate([{ width: `${old.bar}%` }, { width: bar.style.width }], {
+          duration: ms,
+          easing: ease,
+        }),
+      );
   }
+  // A table out of view holds its rows at their old places until it is scrolled
+  // to (the replay's table moves with the chart instead: wait = false).
+  if (wait)
+    for (const [body, list] of moves) {
+      list.forEach((a) => a.pause());
+      whenSeen(body, (seen, instant) =>
+        list.forEach((a) => (instant ? a.finish() : a.play())),
+      );
+    }
 }
 
 /** The headline numbers of the current view, in order. */
@@ -1083,29 +1180,33 @@ const metricValues = () =>
     Number(el.dataset.value),
   );
 
-/** Counts each headline number up to its value, from its old value (or from zero). */
+/**
+ * Counts each headline number up to its value, from its old value (or from
+ * zero), once the number scrolls into view; until then it shows where it starts.
+ */
 function countMetrics(old) {
-  document
-    .querySelectorAll("#view .metric-value[data-value]")
-    .forEach((el, i) => {
+  const els = [...document.querySelectorAll("#view .metric-value[data-value]")];
+  const from = new Map(els.map((el, i) => [el, old?.[i] ?? 0]));
+  const moving = els.filter((el) => from.get(el) !== Number(el.dataset.value));
+  for (const el of moving) el.textContent = number(from.get(el));
+  whenSeen(moving, (seen, instant) =>
+    seen.forEach((el) => {
       const to = Number(el.dataset.value);
-      const from = old?.[i] ?? 0;
-      if (from === to) return;
-      const whole = Number.isInteger(from) && Number.isInteger(to);
-      const show = (v) => (el.textContent = number(whole ? Math.round(v) : v));
-      show(from);
+      const start0 = from.get(el);
+      if (instant) return (el.textContent = number(to));
+      const whole = Number.isInteger(start0) && Number.isInteger(to);
       let start;
       const frame = (now) => {
         if (!el.isConnected) return;
         start ??= now;
         const t = Math.min(1, (now - start) / 800);
-        if (t < 1) {
-          show(from + (to - from) * (1 - (1 - t) ** 3));
-          requestAnimationFrame(frame);
-        } else el.textContent = number(to);
+        const v = start0 + (to - start0) * (1 - (1 - t) ** 3);
+        el.textContent = number(t < 1 ? (whole ? Math.round(v) : v) : to);
+        if (t < 1) requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
-    });
+    }),
+  );
 }
 
 /**
@@ -1123,19 +1224,27 @@ function rise(withHeading, skip) {
   const cards = [...$("view").children]
     .flatMap(parts)
     .filter((el) => el !== skip);
-  [...heading, ...cards].forEach((el, i) =>
-    el.animate(
-      [
-        { opacity: 0, transform: "translateY(14px)" },
-        { opacity: 1, transform: "none" },
-      ],
-      {
-        duration: 520,
-        delay: Math.min(i, 9) * 60,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "backwards",
-      },
-    ),
+  // Each part waits, hidden, until it scrolls into view; parts that arrive
+  // together rise one after another.
+  const items = [...heading, ...cards];
+  for (const el of items) el.classList.add("rise-wait");
+  whenSeen(items, (seen, instant) =>
+    seen.forEach((el, i) => {
+      el.classList.remove("rise-wait");
+      if (!instant)
+        el.animate(
+          [
+            { opacity: 0, transform: "translateY(14px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          {
+            duration: 520,
+            delay: Math.min(i, 9) * 60,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "backwards",
+          },
+        );
+    }),
   );
 }
 
@@ -1175,6 +1284,7 @@ function placeThumb(animate) {
  */
 function render(how = "none") {
   stopReplay();
+  stopWaiting();
   const first = lastRoute === null;
   motion = calm() ? MOTIONS.none : MOTIONS[how];
   const old = location.hash === lastRoute ? metricValues() : null;
@@ -1354,6 +1464,7 @@ function playSeason() {
     slideRows(
       () => (body.innerHTML = rows.join("")),
       Math.min(480, step * 1.3),
+      false,
     );
   };
 
@@ -1418,6 +1529,10 @@ function stopReplay() {
  */
 function exportChart(button) {
   const chart = charts.find((c) => c.canvas.id === button.dataset.chart);
+  // A chart that has not drawn in yet (or is mid-way) is exported whole.
+  cancelAnimationFrame(chart.$reveal.raf);
+  chart.$reveal.at = 1;
+  chart.$reveal.done = true;
   chart.options.plugins.legend.display = true;
   chart.options.plugins.legend.labels = { color: token("--ink") };
   chart.update("none");
@@ -1600,6 +1715,8 @@ async function init() {
       });
     $("export").addEventListener("click", exportCsv);
     window.addEventListener("hashchange", () => render("enter"));
+    // Printing shows everything whole, including parts not scrolled to yet.
+    window.addEventListener("beforeprint", finishWaiting);
 
     $("filter-form").inert = false;
     $("export").disabled = false;

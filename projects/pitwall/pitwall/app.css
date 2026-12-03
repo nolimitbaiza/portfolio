@@ -1391,6 +1391,16 @@ tr.is-picked td {
   }
 }
 
+/* A part of the view waiting to rise in until it is scrolled to (app.js, rise) */
+.rise-wait {
+  opacity: 0;
+}
+@media print {
+  .rise-wait {
+    opacity: 1 !important;
+  }
+}
+
 /* A team card growing into its profile's banner (app.js, openTeam), timed like the project morph.
    The box itself is the card's surface, so the card visibly grows while its text crosses over. */
 ::view-transition-group(team) {
