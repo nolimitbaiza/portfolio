@@ -38,8 +38,10 @@ jobs:
   browsers:
     # The pages themselves in Firefox, Chromium and WebKit (Safari's engine), plus an iPad and
     # offline. Screenshots are kept as a downloadable artifact.
+    # The limits sit on the steps: the system packages Playwright needs come from Ubuntu's mirror,
+    # which is sometimes slow, and a slow download should not cut the checks off part-way.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -48,18 +50,21 @@ jobs:
           python-version: "3.12"
 
       - name: Install Playwright browsers
+        timeout-minutes: 45
         run: |
           pip install playwright
           python -m playwright install --with-deps chromium firefox webkit
 
       - name: Browser checks
+        timeout-minutes: 25
         run: |
           python tools/serve.py 8600 > /dev/null 2>&1 &
           sleep 2
-          python tools/browser_check.py http://localhost:8600/ shots firefox,chromium,webkit,ipad,offline
+          python -u tools/browser_check.py http://localhost:8600/ shots firefox,chromium,webkit,ipad,offline
 
       - name: Release upgrade (returning visitors get new files, not cached ones)
-        run: python tools/upgrade_check.py
+        timeout-minutes: 5
+        run: python -u tools/upgrade_check.py
 
       - uses: actions/upload-artifact@v4
         if: always()
