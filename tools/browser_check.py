@@ -48,6 +48,35 @@ def check(name, ok, detail=""):
 BEACON_HOST = "static.cloudflareinsights.com"
 
 
+def reveal_every_section(page):
+    """Scroll each fading section ([data-reveal]) into view like a reader, then wait until every
+    one has been told to show (is-visible). Checks that class, not how far the CSS fade has got:
+    headless WebKit on CI can stall a transition part way. It can also miss a section during the
+    quick sweep when it is slow to paint, so any it missed are brought back into view, more slowly.
+    A section that never reveals still fails the check that follows."""
+    page.evaluate("""async () => {
+        for (const el of document.querySelectorAll('[data-reveal]')) {
+            el.scrollIntoView({block: 'center', behavior: 'instant'});
+            await new Promise((r) => setTimeout(r, 150));
+        }
+        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
+    }""")
+    try:
+        page.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
+    except Exception:
+        page.evaluate("""async () => {
+            for (let round = 0; round < 3; round++) {
+                const left = [...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'));
+                if (!left.length) break;
+                for (const el of left) {
+                    el.scrollIntoView({block: 'center', behavior: 'instant'});
+                    await new Promise((r) => setTimeout(r, 600));
+                }
+            }
+            scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 300));
+        }""")
+
+
 def counts_as_error(m):
     if m.type != "error" or "profile.jpg" in m.text or "404" in m.text:
         return False
@@ -476,33 +505,7 @@ def run(pw, label, browser_type, **ctx):
         check("Home page: no accessibility violations", not found, ", ".join(found))
     # Sections fade in as they scroll into view: scroll through like a reader, then check that
     # every one of them ended up visible before taking the full-page screenshot.
-    # Each section is brought into view in turn: a fast sweep can skip past one before headless
-    # WebKit on CI has reported it on screen.
-    about.evaluate("""async () => {
-        for (const el of document.querySelectorAll('[data-reveal]')) {
-            el.scrollIntoView({block: 'center', behavior: 'instant'});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
-    }""")
-    # Checks that each one was revealed (is-visible), not how far its fade has got: headless WebKit
-    # on CI can stall a transition part way.
-    try:
-        about.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-    except Exception:
-        # Headless WebKit on CI can miss a section during the quick sweep: bring any it missed back
-        # into view, more slowly. A section that never reveals still fails below.
-        about.evaluate("""async () => {
-            for (let round = 0; round < 3; round++) {
-                const left = [...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'));
-                if (!left.length) break;
-                for (const el of left) {
-                    el.scrollIntoView({block: 'center', behavior: 'instant'});
-                    await new Promise((r) => setTimeout(r, 600));
-                }
-            }
-            scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 300));
-        }""")
+    reveal_every_section(about)
     hidden = about.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
         .map((e) => (e.closest('[id]') || {}).id + ' ' + e.tagName.toLowerCase() + '.' + [...e.classList].join('.') + ' ' + Math.round(e.getBoundingClientRect().height) + 'px')""")
     check("Home page: every section is visible after scrolling", not hidden, f"{len(hidden)} still hidden: " + "; ".join(hidden))
@@ -627,19 +630,7 @@ def run(pw, label, browser_type, **ctx):
             found = cs.evaluate(audit)
             check(f"Case study: no accessibility violations ({theme} theme)", not found, ", ".join(found))
         cs.evaluate("document.documentElement.removeAttribute('data-theme')")
-    # Same method as the posts below: bring each section into view, then check it was told to show
-    # (is-visible), not how far its fade has got (headless WebKit on CI can stall a transition).
-    cs.evaluate("""async () => {
-        for (const el of document.querySelectorAll('[data-reveal]')) {
-            el.scrollIntoView({block: 'center', behavior: 'instant'});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
-    }""")
-    try:
-        cs.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-    except Exception:
-        pass
+    reveal_every_section(cs)
     hidden = cs.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
         .map((e) => e.className)""")
     check("Case study: every section is visible after scrolling", not hidden, "; ".join(hidden))
@@ -682,17 +673,7 @@ def run(pw, label, browser_type, **ctx):
             found = cs.evaluate(audit)
             check(f"Pitwall case study: no accessibility violations ({theme} theme)", not found, ", ".join(found))
         cs.evaluate("document.documentElement.removeAttribute('data-theme')")
-    cs.evaluate("""async () => {
-        for (const el of document.querySelectorAll('[data-reveal]')) {
-            el.scrollIntoView({block: 'center', behavior: 'instant'});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
-    }""")
-    try:
-        cs.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-    except Exception:
-        pass
+    reveal_every_section(cs)
     hidden = cs.evaluate("[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible')).map((e) => e.className)")
     check("Pitwall case study: every section is visible after scrolling", not hidden, "; ".join(hidden))
     full_shot(cs, str(SHOTS / f"{label.replace(' ', '_')}_pitwall_case_study.png"))
@@ -710,19 +691,7 @@ def run(pw, label, browser_type, **ctx):
                 found = cs.evaluate(audit)
                 check(f"Post {slug}: no accessibility violations ({theme} theme)", not found, ", ".join(found))
             cs.evaluate("document.documentElement.removeAttribute('data-theme')")
-        # Bring each fading section into view in turn (timed scroll steps were too fast for CI's iPad run).
-        cs.evaluate("""async () => {
-            for (const el of document.querySelectorAll('[data-reveal]')) {
-                el.scrollIntoView({block: 'center', behavior: 'instant'});
-                await new Promise((r) => setTimeout(r, 150));
-            }
-        }""")
-        try:
-            cs.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-        except Exception:
-            pass
-        # Checks that each section was told to show (is-visible), not how far its CSS fade has got:
-        # headless WebKit on CI sometimes stalls a transition part-way when nothing else repaints.
+        reveal_every_section(cs)
         hidden = cs.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
             .map((e) => `${e.className} (top ${Math.round(e.getBoundingClientRect().top)} of ${innerHeight})`)""")
         check(f"Post {slug}: every section revealed after scrolling", not hidden, "; ".join(hidden))
