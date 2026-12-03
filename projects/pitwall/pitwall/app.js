@@ -92,6 +92,9 @@ let selected = null; // constructor IDs chosen on the comparison page
 let charts = []; // Chart.js instances, destroyed before each re-render
 let exportedRows = []; // rows written by the "Export results" CSV button
 let scoring = loadScoring(); // "official" or "rescored" (2025 points system)
+// Motion is skipped when the visitor asks for less of it (and in the media recordings).
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+let drawIn = !calm(); // charts draw in on the first render only; later ones are instant
 
 /* ---------- Points system ---------- */
 
@@ -202,7 +205,7 @@ function standingsRow(t, compact, maxPoints) {
   if (compact) {
     const width = Math.max(0, ((t.points ?? 0) / maxPoints) * 100);
     return `
-      <tr>
+      <tr data-team="${t.id}">
         <td class="rank">${rank}</td>
         <td>${teamName(t)}</td>
         <td class="points">
@@ -214,7 +217,7 @@ function standingsRow(t, compact, maxPoints) {
       </tr>`;
   }
   return `
-    <tr>
+    <tr data-team="${t.id}">
       <td class="rank">${rank}</td>
       <td>${teamName(t)}</td>
       <td class="points">${number(t.points)}</td>
@@ -291,7 +294,7 @@ function makeChart(id, type, labels, datasets, options = {}) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      animation: false,
+      animation: drawIn ? { duration: 700, easing: "easeOutCubic" } : false,
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false }, // replaced by the HTML legend below
@@ -831,6 +834,57 @@ const titles = {
   ],
 };
 
+/**
+ * Re-renders with the standings rows sliding from their old places to their new
+ * ones (and the points bars growing or shrinking), so a change of season or
+ * points system shows who moved. Rows of teams that were not shown before fade in.
+ */
+function renderSliding() {
+  if (calm()) return render();
+  // Each row's offset within its table and its bar width, keyed by table and team.
+  const measure = () => {
+    const rows = new Map();
+    document.querySelectorAll(".standings tbody").forEach((body, i) => {
+      const top = body.getBoundingClientRect().top;
+      body.querySelectorAll("tr[data-team]").forEach((row) =>
+        rows.set(`${i}/${row.dataset.team}`, {
+          row,
+          y: row.getBoundingClientRect().top - top,
+          bar: row.querySelector(".bar-fill")?.style.width,
+        }),
+      );
+    });
+    return rows;
+  };
+  const before = measure();
+  render();
+  const ease = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+  for (const [key, now] of measure()) {
+    const old = before.get(key);
+    if (!old) {
+      now.row.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 320,
+        delay: 120,
+        easing: "linear",
+        fill: "backwards",
+      });
+      continue;
+    }
+    const dy = old.y - now.y;
+    if (Math.abs(dy) >= 1)
+      now.row.animate(
+        [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+        { duration: 480, easing: ease },
+      );
+    const bar = now.row.querySelector(".bar-fill");
+    if (bar && old.bar && old.bar !== bar.style.width)
+      bar.animate([{ width: old.bar }, { width: bar.style.width }], {
+        duration: 480,
+        easing: ease,
+      });
+  }
+}
+
 /** Reads the URL hash, updates the page chrome and draws the matching view. */
 function render() {
   charts.forEach((c) => c.destroy());
@@ -877,6 +931,7 @@ function render() {
     .forEach((button) =>
       button.addEventListener("click", () => toggleSeries(button)),
     );
+  drawIn = false; // only the first view draws its charts in
 }
 
 /* ---------- Exports and chart controls ---------- */
@@ -1050,7 +1105,7 @@ async function init() {
       year = Number($("season").value);
       selected = null;
       updateConstructors();
-      render();
+      renderSliding();
     });
     $("constructor").addEventListener("change", render);
     // Points system: official or re-scored with today's (2025) points.
@@ -1065,7 +1120,7 @@ async function init() {
         scoring = input.value;
         saveScoring();
         updateConstructors();
-        render();
+        renderSliding();
       });
     $("export").addEventListener("click", exportCsv);
     window.addEventListener("hashchange", render);

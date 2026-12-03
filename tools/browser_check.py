@@ -48,6 +48,35 @@ def check(name, ok, detail=""):
 BEACON_HOST = "static.cloudflareinsights.com"
 
 
+def reveal_every_section(page):
+    """Scroll each fading section ([data-reveal]) into view like a reader, then wait until every
+    one has been told to show (is-visible). Checks that class, not how far the CSS fade has got:
+    headless WebKit on CI can stall a transition part way. It can also miss a section during the
+    quick sweep when it is slow to paint, so any it missed are brought back into view, more slowly.
+    A section that never reveals still fails the check that follows."""
+    page.evaluate("""async () => {
+        for (const el of document.querySelectorAll('[data-reveal]')) {
+            el.scrollIntoView({block: 'center', behavior: 'instant'});
+            await new Promise((r) => setTimeout(r, 150));
+        }
+        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
+    }""")
+    try:
+        page.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
+    except Exception:
+        page.evaluate("""async () => {
+            for (let round = 0; round < 3; round++) {
+                const left = [...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'));
+                if (!left.length) break;
+                for (const el of left) {
+                    el.scrollIntoView({block: 'center', behavior: 'instant'});
+                    await new Promise((r) => setTimeout(r, 600));
+                }
+            }
+            scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 300));
+        }""")
+
+
 def counts_as_error(m):
     if m.type != "error" or "profile.jpg" in m.text or "404" in m.text:
         return False
@@ -476,33 +505,7 @@ def run(pw, label, browser_type, **ctx):
         check("Home page: no accessibility violations", not found, ", ".join(found))
     # Sections fade in as they scroll into view: scroll through like a reader, then check that
     # every one of them ended up visible before taking the full-page screenshot.
-    # Each section is brought into view in turn: a fast sweep can skip past one before headless
-    # WebKit on CI has reported it on screen.
-    about.evaluate("""async () => {
-        for (const el of document.querySelectorAll('[data-reveal]')) {
-            el.scrollIntoView({block: 'center', behavior: 'instant'});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
-    }""")
-    # Checks that each one was revealed (is-visible), not how far its fade has got: headless WebKit
-    # on CI can stall a transition part way.
-    try:
-        about.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-    except Exception:
-        # Headless WebKit on CI can miss a section during the quick sweep: bring any it missed back
-        # into view, more slowly. A section that never reveals still fails below.
-        about.evaluate("""async () => {
-            for (let round = 0; round < 3; round++) {
-                const left = [...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'));
-                if (!left.length) break;
-                for (const el of left) {
-                    el.scrollIntoView({block: 'center', behavior: 'instant'});
-                    await new Promise((r) => setTimeout(r, 600));
-                }
-            }
-            scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 300));
-        }""")
+    reveal_every_section(about)
     hidden = about.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
         .map((e) => (e.closest('[id]') || {}).id + ' ' + e.tagName.toLowerCase() + '.' + [...e.classList].join('.') + ' ' + Math.round(e.getBoundingClientRect().height) + 'px')""")
     check("Home page: every section is visible after scrolling", not hidden, f"{len(hidden)} still hidden: " + "; ".join(hidden))
@@ -627,19 +630,7 @@ def run(pw, label, browser_type, **ctx):
             found = cs.evaluate(audit)
             check(f"Case study: no accessibility violations ({theme} theme)", not found, ", ".join(found))
         cs.evaluate("document.documentElement.removeAttribute('data-theme')")
-    # Same method as the posts below: bring each section into view, then check it was told to show
-    # (is-visible), not how far its fade has got (headless WebKit on CI can stall a transition).
-    cs.evaluate("""async () => {
-        for (const el of document.querySelectorAll('[data-reveal]')) {
-            el.scrollIntoView({block: 'center', behavior: 'instant'});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
-    }""")
-    try:
-        cs.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-    except Exception:
-        pass
+    reveal_every_section(cs)
     hidden = cs.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
         .map((e) => e.className)""")
     check("Case study: every section is visible after scrolling", not hidden, "; ".join(hidden))
@@ -682,17 +673,7 @@ def run(pw, label, browser_type, **ctx):
             found = cs.evaluate(audit)
             check(f"Pitwall case study: no accessibility violations ({theme} theme)", not found, ", ".join(found))
         cs.evaluate("document.documentElement.removeAttribute('data-theme')")
-    cs.evaluate("""async () => {
-        for (const el of document.querySelectorAll('[data-reveal]')) {
-            el.scrollIntoView({block: 'center', behavior: 'instant'});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-        scrollTo({top: 0, behavior: 'instant'}); await new Promise((r) => setTimeout(r, 900));
-    }""")
-    try:
-        cs.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-    except Exception:
-        pass
+    reveal_every_section(cs)
     hidden = cs.evaluate("[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible')).map((e) => e.className)")
     check("Pitwall case study: every section is visible after scrolling", not hidden, "; ".join(hidden))
     full_shot(cs, str(SHOTS / f"{label.replace(' ', '_')}_pitwall_case_study.png"))
@@ -710,19 +691,7 @@ def run(pw, label, browser_type, **ctx):
                 found = cs.evaluate(audit)
                 check(f"Post {slug}: no accessibility violations ({theme} theme)", not found, ", ".join(found))
             cs.evaluate("document.documentElement.removeAttribute('data-theme')")
-        # Bring each fading section into view in turn (timed scroll steps were too fast for CI's iPad run).
-        cs.evaluate("""async () => {
-            for (const el of document.querySelectorAll('[data-reveal]')) {
-                el.scrollIntoView({block: 'center', behavior: 'instant'});
-                await new Promise((r) => setTimeout(r, 150));
-            }
-        }""")
-        try:
-            cs.wait_for_function("[...document.querySelectorAll('[data-reveal]')].every((e) => e.classList.contains('is-visible'))", timeout=8000)
-        except Exception:
-            pass
-        # Checks that each section was told to show (is-visible), not how far its CSS fade has got:
-        # headless WebKit on CI sometimes stalls a transition part-way when nothing else repaints.
+        reveal_every_section(cs)
         hidden = cs.evaluate("""[...document.querySelectorAll('[data-reveal]')].filter((e) => !e.classList.contains('is-visible'))
             .map((e) => `${e.className} (top ${Math.round(e.getBoundingClientRect().top)} of ${innerHeight})`)""")
         check(f"Post {slug}: every section revealed after scrolling", not hidden, "; ".join(hidden))
@@ -790,6 +759,7 @@ def run(pw, label, browser_type, **ctx):
         page.screenshot(path=str(SHOTS / "Chromium_phone.png"))
         page_transitions_with_slow_css(browser, ctx, errors)
         project_morph_and_media_zoom(browser, ctx, errors)
+        motion_details(browser, ctx, errors)
     check("no JavaScript errors", not errors, "; ".join(errors[:3]))
     browser.close()
 
@@ -859,6 +829,75 @@ def project_morph_and_media_zoom(browser, ctx, errors):
     calm.goto(URL, wait_until="networkidle")
     check("Home page: no media zoom with reduced motion",
           calm.evaluate("getComputedStyle(document.querySelector('.project-media img')).animationName") == "none")
+    calm.context.close()
+
+
+def motion_details(browser, ctx, errors):
+    """The smaller motion (home.css, "Motion details"; home.js): section titles come into focus as
+    they reveal, a pill glides between the header links, the case-study links draw their underline,
+    the project facts count up, and the case studies' headline numbers pop in. None of it with
+    reduced motion."""
+    context = browser.new_context(service_workers="block", **ctx)
+    tab = context.new_page()
+    tab.on("pageerror", lambda e: errors.append(str(e)))
+    tab.goto(URL, wait_until="networkidle")
+    tab.add_style_tag(content="html { scroll-behavior: auto !important; }")   # scrolls land at once
+    style = "(e, p) => getComputedStyle(e)[p]"
+
+    title = tab.locator("#writing .section-title-v2")
+    blurred = title.evaluate(style, "filter")
+    title.scroll_into_view_if_needed()
+    tab.wait_for_timeout(1500)
+    check("Home page: section titles come into focus as they reveal",
+          blurred.startswith("blur(") and title.evaluate(style, "filter") == "none", f"{blurred} -> {title.evaluate(style, 'filter')}")
+
+    # The markup holds each fact's final value; once in view the count runs up to it again.
+    facts = tab.locator(".project-meta .count")
+    final = facts.all_text_contents()
+    facts.first.scroll_into_view_if_needed()
+    tab.wait_for_timeout(1800)
+    check("Home page: project facts count up to their values", final and facts.all_text_contents() == final,
+          f"{facts.all_text_contents()} (expected {final})")
+
+    sub = tab.locator(".project-sub").first
+    # Centre it and let its card finish sliding into place first, or the link moves out from under the mouse.
+    sub.evaluate("(e) => e.scrollIntoView({ block: 'center' })")
+    tab.wait_for_timeout(1200)
+    before = sub.evaluate(style, "backgroundSize")
+    sub.hover()
+    tab.wait_for_timeout(800)
+    check("Home page: the case-study links draw their underline on hover",
+          before.startswith("0% ") and sub.evaluate(style, "backgroundSize").startswith("100% "), f"{before} -> {sub.evaluate(style, 'backgroundSize')}")
+
+    tab.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+    links = tab.locator(".site-header .nav-link")
+    pill = "() => { const e = document.querySelector('.nav-pill'); return e && [e.classList.contains('is-on'), e.style.getPropertyValue('--pill-x')]; }"
+    links.nth(0).hover()
+    tab.wait_for_timeout(350)
+    first = tab.evaluate(pill)
+    links.nth(2).hover()
+    tab.wait_for_timeout(350)
+    second = tab.evaluate(pill)
+    tab.mouse.move(10, 400)
+    tab.wait_for_timeout(300)
+    gone = tab.evaluate(pill)
+    x = links.nth(2).evaluate("(a) => a.offsetLeft + 'px'")
+    check("Header: a pill glides to the link under the pointer, and goes when it leaves",
+          first and first[0] and second == [True, x] and gone and not gone[0], f"{first} {second} {gone}")
+
+    tab.goto(URL + "ai-grid-trader-case-study", wait_until="networkidle")
+    value = tab.locator(".cs-stat-value").first
+    small = float(value.evaluate(style, "scale"))
+    tab.locator(".cs-results-strip").scroll_into_view_if_needed()
+    tab.wait_for_timeout(1400)
+    check("Case study: the headline numbers pop in with their cards",
+          small < 1 and value.evaluate(style, "scale") in ("1", "none"), f"{small} -> {value.evaluate(style, 'scale')}")
+    context.close()
+
+    calm = browser.new_context(service_workers="block", reduced_motion="reduce", **ctx).new_page()
+    calm.goto(URL, wait_until="networkidle")
+    check("Reduced motion: titles sharp, no header pill",
+          calm.locator("#writing .section-title-v2").evaluate(style, "filter") == "none" and calm.locator(".nav-pill").count() == 0)
     calm.context.close()
 
 
