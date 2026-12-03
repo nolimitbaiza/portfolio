@@ -1001,6 +1001,9 @@ function fillSeasons() {
 
 /** Loads the dataset, sets up the filters and event handlers, then renders. */
 async function init() {
+  // The header works while the data loads: the theme switch redraws only once there is a page.
+  setupTheme($("theme-toggle"), () => data && render());
+  setupHeader(document.querySelector(".site-header"));
   try {
     if (window.PITWALL_DATA) {
       // Standalone Pitwall.html: the dataset is embedded in the page.
@@ -1038,8 +1041,6 @@ async function init() {
 
     // Theme switch (charts and team colours are redrawn for the new theme) and sticky header.
     Chart.defaults.font.family = token("--font-sans");
-    setupTheme($("theme-toggle"), render);
-    setupHeader(document.querySelector(".site-header"));
 
     // Filter form: changes apply immediately, so it is never submitted.
     $("filter-form").addEventListener("submit", (event) =>
@@ -1069,8 +1070,8 @@ async function init() {
     $("export").addEventListener("click", exportCsv);
     window.addEventListener("hashchange", render);
 
-    $("status").hidden = true;
-    $("app").hidden = false;
+    $("filter-form").inert = false;
+    $("export").disabled = false;
     render();
   } catch (error) {
     // Show a readable message instead of an empty page.

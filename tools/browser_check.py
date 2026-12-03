@@ -789,6 +789,7 @@ def run(pw, label, browser_type, **ctx):
               wide <= 0 and page.is_visible(".demo-header .nav-case"), f"{wide}px too wide")
         page.screenshot(path=str(SHOTS / "Chromium_phone.png"))
         page_transitions_with_slow_css(browser, ctx, errors)
+        project_morph_and_media_zoom(browser, ctx, errors)
     check("no JavaScript errors", not errors, "; ".join(errors[:3]))
     browser.close()
 
@@ -814,6 +815,51 @@ def page_transitions_with_slow_css(browser, ctx, errors):
     check("page transitions run with slow stylesheets (home page -> post -> back)",
           to_post[-1:] == [True] and back_home[-1:] == [True], f"{to_post} / {back_home}")  # last: the page just shown
     context.close()
+
+
+def project_morph_and_media_zoom(browser, ctx, errors):
+    """The home page's project cards: their media settle from a slight zoom as the card scrolls up
+    (home.css, a scroll-driven animation), and a card's preview grows into the project's app and
+    shrinks back on the way home (the "project morph": the inline script in each page's <head>
+    names the two ends for that one navigation)."""
+    context = browser.new_context(service_workers="block", **ctx)
+    context.add_init_script("addEventListener('pagereveal', (e) => setTimeout(() => {"
+                            " const el = document.querySelector('[data-morph].was-morphed');"
+                            " (window.__morphs = window.__morphs || []).push(!!e.viewTransition && el ? el.id : null); }));")
+    tab = context.new_page()
+    tab.on("pageerror", lambda e: errors.append(str(e)))
+    tab.goto(URL, wait_until="networkidle")
+
+    # Zoom: slightly larger while the card's top is low on the screen, its own size once it is up.
+    zoom = """(y) => { const m = document.querySelector('.project-media');
+        scrollTo({ top: m.getBoundingClientRect().top + scrollY - y, behavior: 'instant' });   // the home page scrolls smoothly
+        return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(
+            [...m.querySelectorAll('img, .demo-loop')].filter((e) => e.getClientRects().length)
+                .map((e) => parseFloat(getComputedStyle(e).scale) || 1))))); }"""
+    low, up = tab.evaluate(zoom, int(tab.viewport_size["height"] * 0.9)), tab.evaluate(zoom, 80)
+    check("Home page: project media settle from a slight zoom as the card scrolls up",
+          min(low) > 1.02 and max(up) == 1, f"{low} -> {up}")
+
+    # Morph: home -> the project's app -> back, for both cards.
+    for i, (there, end) in enumerate((("/ai-grid-trader", "result-card"), ("/pitwall/", "workspace"))):
+        card = tab.locator(".project").nth(i)
+        card.scroll_into_view_if_needed()
+        card.locator(".project-link").click()
+        tab.wait_for_load_state("networkidle")
+        arrived = (tab.evaluate("location.pathname"), tab.evaluate("window.__morphs"))
+        tab.go_back(wait_until="networkidle")
+        home = tab.evaluate("window.__morphs")
+        check(f"Home page: card {i + 1}'s preview grows into the app and back ({there})",
+              arrived[0] == there and arrived[1][-1:] == [end] and home[-1:] == [card.locator(".project-media").get_attribute("id")],
+              f"{arrived} / {home}")
+    context.close()
+
+    # Reduced motion: no zoom (and no page transitions at all).
+    calm = browser.new_context(service_workers="block", reduced_motion="reduce", **ctx).new_page()
+    calm.goto(URL, wait_until="networkidle")
+    check("Home page: no media zoom with reduced motion",
+          calm.evaluate("getComputedStyle(document.querySelector('.project-media img')).animationName") == "none")
+    calm.context.close()
 
 
 def offline(pw):

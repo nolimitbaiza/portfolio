@@ -35,6 +35,12 @@
        Chromium sees the opt-in from the very first frame. Read only from home.css, a slow stylesheet made
        Chromium cancel the fade the previous page had started and report an InvalidStateError. -->
   <style>@view-transition{navigation:auto}@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}</style>
+  <!-- Project morph (styled in home.css): when this page and a project's page swap, the element marked
+       data-morph="<the other page>" carries over, so a project card's preview grows into the app and back.
+       The same script is in the home page's and Pitwall's <head> (portfolio and Pitwall repositories); rel=expect holds the first
+       frame until that element has arrived. -->
+  <script>(function(){if(!("onpagereveal"in window)||!window.navigation)return;var named;function path(u){return new URL(u,location.href).pathname.replace(/(index)?(\.html)?$/,"")}function pick(other,vt){if(named){named.style.viewTransitionName="";named=null}if(!vt||!other)return;var there=path(other),els=document.querySelectorAll("[data-morph]");for(var i=0;i<els.length;i++)if(path(els[i].getAttribute("data-morph"))===there){named=els[i];break}if(!named)return;var el=named;el.style.viewTransitionName="morph";el.classList.add("was-morphed");vt.finished.finally(function(){el.style.viewTransitionName=""})}addEventListener("pageswap",function(e){pick(e.activation&&e.activation.entry.url,e.viewTransition)});addEventListener("pagereveal",function(e){var a=navigation.activation;pick(a&&a.from&&a.from.url,e.viewTransition)})})();</script>
+  <link rel="expect" href="#result-card" blocking="render">
   <link rel="stylesheet" href="assets/style.css?v=__BUILD__">
   <link rel="stylesheet" href="assets/home.css?v=__BUILD__">
 </head>
@@ -118,7 +124,7 @@
       </div>
     </div>
 
-    <section class="card main-card" data-enter style="--i:4">
+    <section class="card main-card" id="result-card" data-morph="./" data-enter style="--i:4">
       <div class="kiosk-banner" aria-live="off">
         <div class="kb-status" id="kb-status"></div>
         <div class="kb-connect">
