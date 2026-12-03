@@ -837,7 +837,8 @@ def project_morph_and_media_zoom(browser, ctx, errors):
 def pitwall_app(browser, ctx, errors, label):
     """Pitwall's own motion (its docs/app.js), in the style of its tour video: the lines draw from
     left to right, the headline numbers count up, the views rise in under a sliding switcher, the
-    season replay steps through the rounds, and a team card opens its profile. With reduced
+    season replay steps through the rounds, and a team card opens its profile. Like the sections
+    of AI Grid Trader and the case studies, each part waits until it is scrolled to. With reduced
     motion, everything appears at once. Runs in every browser; in Chromium, every view is also
     audited with axe in both themes."""
     def waited(tab, js, timeout=8000):
@@ -852,20 +853,46 @@ def pitwall_app(browser, ctx, errors, label):
     tab.on("pageerror", lambda e: errors.append(f"Pitwall: {e}"))
     tab.goto(URL + "pitwall/#dashboard", wait_until="networkidle")
     tab.wait_for_selector("#progress")
-    check("Pitwall: the championship chart draws in and ends whole",
+    tab.add_style_tag(content="html { scroll-behavior: auto !important; }")   # scrolls land at once
+    # Far down the overview, the podium chart and the season table wait, flat and hidden, until
+    # they are scrolled to; then the bars grow and the cards rise in.
+    tab.wait_for_timeout(1500)
+    wins = """(() => { const bar = Chart.getChart(document.getElementById('wins')).getDatasetMeta(1).data[0].getProps(['y', 'base']);
+        return [Math.round(Math.abs(bar.base - bar.y)),
+                [...document.querySelectorAll('#view .panel')].filter((e) => e.classList.contains('rise-wait')).length]; })()"""
+    before = tab.evaluate(wins)
+    tab.evaluate("document.getElementById('progress').scrollIntoView({ block: 'center' })")
+    check("Pitwall: the championship chart draws in once scrolled to, and ends whole",
           waited(tab, "Chart.getChart(document.getElementById('progress')).$reveal.at === 1"))
     tab.wait_for_timeout(1200)
     counts = tab.evaluate("""[...document.querySelectorAll('#view .metric-value[data-value]')].map((e) =>
         [e.textContent, Number(e.dataset.value).toLocaleString('en-US', { maximumFractionDigits: 1 })])""")
     check("Pitwall: the headline numbers count up to their values",
           len(counts) == 4 and all(a == b for a, b in counts), str(counts))
+    tab.evaluate("""async () => {
+        for (const el of document.querySelectorAll('#view .panel')) {
+            el.scrollIntoView({ block: 'center' });
+            await new Promise((r) => setTimeout(r, 300));
+        }
+    }""")
+    tab.wait_for_timeout(1500)
+    after = tab.evaluate(wins)
+    check("Pitwall: charts and cards below the fold wait until they are scrolled to",
+          before[0] == 0 and before[1] > 0 and after[0] > 0 and after[1] == 0,
+          f"bar height, cards waiting: {before} before, {after} after scrolling")
+    tab.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
 
-    # A new view rises in (checked as soon as the hash change has been handled).
+    # A new view rises in (the cards in view start within a few frames of the hash change).
     rising = tab.evaluate("""async () => {
         const changed = new Promise((r) => addEventListener('hashchange', r, { once: true }));
         document.querySelector('.views a[data-page="insights"]').click();
         await changed;
-        return [...document.querySelectorAll('#view .panel')].filter((e) => e.getAnimations().length).length;
+        let most = 0;
+        for (let i = 0; i < 30 && !most; i++) {
+            await new Promise((r) => requestAnimationFrame(r));
+            most = [...document.querySelectorAll('#view .panel')].filter((e) => e.getAnimations().length).length;
+        }
+        return most;
     }""")
     check("Pitwall: a new view's cards rise in", rising > 0, f"{rising} rising")
     tab.wait_for_timeout(900)
