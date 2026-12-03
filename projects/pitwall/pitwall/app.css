@@ -409,10 +409,16 @@ input {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  justify-self: start; /* as wide as its text, so the underline stops there */
   margin-top: 6px;
+  padding-bottom: 2px;
   color: var(--accent);
   font-size: 14px;
   font-weight: 600;
+  /* An underline that draws in under the text (not the arrow) on hover. */
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0% 1.5px
+    no-repeat;
+  transition: background-size var(--dur) var(--ease-out);
 }
 .case-card .arrow {
   transition: transform var(--dur) var(--ease-out);
@@ -424,6 +430,9 @@ input {
   }
   .case-card:hover .arrow {
     transform: translateX(4px);
+  }
+  .case-card:hover .case-card-cta {
+    background-size: calc(100% - 22px) 1.5px;
   }
 }
 
