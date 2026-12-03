@@ -2,11 +2,11 @@
   "ai-grid-trader": {
     "repo": "nolimitbaiza/ai-grid-trader",
     "ref": "main",
-    "commit": "fe3c824b970d3bda09f29c09a04f1578cd34e3c4 (local checkout)"
+    "commit": "f2b4eea32d003b7dab92e753e62cfae4adc119ba"
   },
   "pitwall": {
     "repo": "nolimitbaiza/f1_constructor_performance_tracker",
     "ref": "master",
-    "commit": "3b9056b1f148db1c8125d056cda09c0bcf655589 (local checkout)"
+    "commit": "d728663dcd2cc60ea356a887a6d5ec9921654458"
   }
 }
