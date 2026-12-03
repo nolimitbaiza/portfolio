@@ -891,7 +891,9 @@ def motion_details(browser, ctx, errors):
           f"{facts.all_text_contents()} (expected {final})")
 
     sub = tab.locator(".project-sub").first
-    sub.scroll_into_view_if_needed()
+    # Centre it and let its card finish sliding into place first, or the link moves out from under the mouse.
+    sub.evaluate("(e) => e.scrollIntoView({ block: 'center' })")
+    tab.wait_for_timeout(1200)
     before = sub.evaluate(style, "backgroundSize")
     sub.hover()
     tab.wait_for_timeout(800)
