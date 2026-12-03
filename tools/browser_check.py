@@ -757,7 +757,7 @@ def run(pw, label, browser_type, **ctx):
         check("phone width: demo has no sideways scroll and keeps the case-study link",
               wide <= 0 and page.is_visible(".demo-header .nav-case"), f"{wide}px too wide")
         page.screenshot(path=str(SHOTS / "Chromium_phone.png"))
-    pitwall_app(browser, ctx, errors)
+    pitwall_app(browser, ctx, errors, label)
     if label.startswith("Chromium"):
         page_transitions_with_slow_css(browser, ctx, errors)
         project_morph_and_media_zoom(browser, ctx, errors)
@@ -834,11 +834,12 @@ def project_morph_and_media_zoom(browser, ctx, errors):
     calm.context.close()
 
 
-def pitwall_app(browser, ctx, errors):
+def pitwall_app(browser, ctx, errors, label):
     """Pitwall's own motion (its docs/app.js), in the style of its tour video: the lines draw from
     left to right, the headline numbers count up, the views rise in under a sliding switcher, the
     season replay steps through the rounds, and a team card opens its profile. With reduced
-    motion, everything appears at once. Runs in every browser."""
+    motion, everything appears at once. Runs in every browser; in Chromium, every view is also
+    audited with axe in both themes."""
     def waited(tab, js, timeout=8000):
         try:
             tab.wait_for_function(js, timeout=timeout)
@@ -917,6 +918,18 @@ def pitwall_app(browser, ctx, errors):
             e.textContent === Number(e.dataset.value).toLocaleString('en-US', { maximumFractionDigits: 1 }))]""")
     check("Pitwall with reduced motion: charts, numbers and views appear at once",
           still[0] == 1 and still[1] == 0 and still[2], str(still))
+    if label.startswith("Chromium"):
+        # Accessibility, view by view (reduced motion, so nothing is mid-animation).
+        audit = "async () => (await axe.run(document, {resultTypes: ['violations']})).violations.map(v => v.id + ' x' + v.nodes.length)"
+        for view in ("dashboard", "profiles", "profiles/131", "comparison", "insights"):
+            calm.goto(URL + f"pitwall/#{view}", wait_until="networkidle")
+            calm.wait_for_selector("#view .panel, #view .team-card")
+            calm.add_script_tag(url="https://cdn.jsdelivr.net/npm/axe-core@4.10.2/axe.min.js")
+            for theme in ("light", "dark"):
+                calm.evaluate(f"document.documentElement.setAttribute('data-theme', '{theme}')")
+                calm.wait_for_timeout(300)
+                found = calm.evaluate(audit)
+                check(f"Pitwall #{view}: no accessibility violations ({theme} theme)", not found, ", ".join(found))
     calm.context.close()
 
 

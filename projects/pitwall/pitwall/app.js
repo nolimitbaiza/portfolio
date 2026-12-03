@@ -207,10 +207,11 @@ const chartPanel = (id, title, subtitle, extra = "", actions = "") => `
 
 /**
  * Wraps table markup so wide tables scroll horizontally on small screens. The wrapper can take
- * keyboard focus, so it can also be scrolled without a mouse.
+ * keyboard focus, so it can also be scrolled without a mouse. It is a labelled region, named
+ * after its panel (`label`), so each table on a page is its own landmark.
  */
-const scrollTable = (head, rows, className = "standings") => `
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Table">
+const scrollTable = (head, rows, label, className = "standings") => `
+  <div class="table-scroll" tabindex="0" role="region" aria-label="${escape(label)}">
     <table class="${className}">
       <thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead>
       <tbody>${rows.join("")}</tbody>
@@ -266,8 +267,8 @@ function officialCell(t) {
   return `<td class="official">P${t.officialRank} ${badge}</td>`;
 }
 
-/** Constructor standings table (compact = top-five summary version). */
-function table(rows, compact = false) {
+/** Constructor standings table (compact = top-five summary version), named `label`. */
+function table(rows, label, compact = false) {
   const maxPoints = Math.max(1, ...rows.map((t) => t.points ?? 0));
   const head = compact
     ? ["POS", "CONSTRUCTOR", "POINTS"]
@@ -284,6 +285,7 @@ function table(rows, compact = false) {
   return scrollTable(
     head,
     rows.map((t) => standingsRow(t, compact, maxPoints)),
+    label,
     `standings ${compact ? "compact" : ""}`,
   );
 }
@@ -602,7 +604,7 @@ function dashboard() {
     ),
   ];
   const topFive = `
-    ${table(all.slice(0, 5), true)}
+    ${table(all.slice(0, 5), "Constructor standings", true)}
     <div class="table-bottom">
       <span>Explore the teams behind the numbers</span>
       <a href="#profiles">View teams</a>
@@ -626,7 +628,7 @@ function dashboard() {
       ${chartPanel("wins", "Who owns the podium?", "Grand Prix wins and podium finishes")}
       ${panel("From the pitwall", "The story behind this season’s numbers", observationList())}
     </div>
-    ${panel("Season breakdown", "Average finish includes classified Grand Prix finishes only.", table(teams))}`;
+    ${panel("Season breakdown", "Average finish includes classified Grand Prix finishes only.", table(teams, "Season breakdown"))}`;
 
   pointsChart(
     "progress",
@@ -798,6 +800,7 @@ function profiles(id) {
           "AVG FINISH",
         ],
         seasonRows,
+        "Season-by-season record",
       ),
     )}
     <div class="callout">
@@ -874,7 +877,7 @@ function comparison() {
       ${chartPanel("comparison-points", "Head to head", rescored() ? "Points by round · 2025 system" : "Official championship points by round")}
       ${chartPanel("comparison-history", "The longer rivalry", "Share of championship points across seasons · %")}
     </div>
-    ${panel("Side-by-side results", `${year} season · average classified Grand Prix finish`, table(chosen))}
+    ${panel("Side-by-side results", `${year} season · average classified Grand Prix finish`, table(chosen, "Side-by-side results"))}
     <div class="bottom-grid section-gap" style="margin-top:24px">
       ${chartPanel("comparison-wins", "Race wins", "Grand Prix victories in the selected season")}
       ${chartPanel("comparison-podiums", "Podium finishes", "Top-three Grand Prix finishes in the selected season")}
@@ -941,7 +944,7 @@ function analytics() {
       rescored()
         ? "Order with today's points, next to the official position."
         : "Official championship order, with race-level performance alongside it.",
-      table(teams),
+      table(teams, "Constructor rankings"),
     )}
     <div class="callout">
       ${
@@ -1208,6 +1211,13 @@ function paint() {
 
   // The intro belongs to the overview; the other views start at the switcher.
   $("intro").hidden = page !== "dashboard";
+  // Without the intro (and its h1), the view's title is the page's main heading.
+  const level = page === "dashboard" ? "H2" : "H1";
+  if ($("page-title").tagName !== level) {
+    const title = document.createElement(level);
+    title.id = "page-title";
+    $("page-title").replaceWith(title);
+  }
   // Page heading and the active view in the switcher.
   const [eyebrow, heading, description] = titles[page];
   $("eyebrow").textContent = eyebrow;
