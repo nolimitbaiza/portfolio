@@ -632,6 +632,8 @@ select {
   margin-top: 12px;
   font-size: 0.75rem;
 }
+/* The view's title: an h2 under the overview's intro, the page's h1 in every other view */
+.page-heading h1,
 .page-heading h2 {
   margin: 0;
   font-size: clamp(1.625rem, 1.3rem + 1.2vw, 2.25rem);
