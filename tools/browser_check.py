@@ -790,6 +790,7 @@ def run(pw, label, browser_type, **ctx):
         page.screenshot(path=str(SHOTS / "Chromium_phone.png"))
         page_transitions_with_slow_css(browser, ctx, errors)
         project_morph_and_media_zoom(browser, ctx, errors)
+        motion_details(browser, ctx, errors)
     check("no JavaScript errors", not errors, "; ".join(errors[:3]))
     browser.close()
 
@@ -859,6 +860,73 @@ def project_morph_and_media_zoom(browser, ctx, errors):
     calm.goto(URL, wait_until="networkidle")
     check("Home page: no media zoom with reduced motion",
           calm.evaluate("getComputedStyle(document.querySelector('.project-media img')).animationName") == "none")
+    calm.context.close()
+
+
+def motion_details(browser, ctx, errors):
+    """The smaller motion (home.css, "Motion details"; home.js): section titles come into focus as
+    they reveal, a pill glides between the header links, the case-study links draw their underline,
+    the project facts count up, and the case studies' headline numbers pop in. None of it with
+    reduced motion."""
+    context = browser.new_context(service_workers="block", **ctx)
+    tab = context.new_page()
+    tab.on("pageerror", lambda e: errors.append(str(e)))
+    tab.goto(URL, wait_until="networkidle")
+    tab.add_style_tag(content="html { scroll-behavior: auto !important; }")   # scrolls land at once
+    style = "(e, p) => getComputedStyle(e)[p]"
+
+    title = tab.locator("#writing .section-title-v2")
+    blurred = title.evaluate(style, "filter")
+    title.scroll_into_view_if_needed()
+    tab.wait_for_timeout(1500)
+    check("Home page: section titles come into focus as they reveal",
+          blurred.startswith("blur(") and title.evaluate(style, "filter") == "none", f"{blurred} -> {title.evaluate(style, 'filter')}")
+
+    # The markup holds each fact's final value; once in view the count runs up to it again.
+    facts = tab.locator(".project-meta .count")
+    final = facts.all_text_contents()
+    facts.first.scroll_into_view_if_needed()
+    tab.wait_for_timeout(1800)
+    check("Home page: project facts count up to their values", final and facts.all_text_contents() == final,
+          f"{facts.all_text_contents()} (expected {final})")
+
+    sub = tab.locator(".project-sub").first
+    sub.scroll_into_view_if_needed()
+    before = sub.evaluate(style, "backgroundSize")
+    sub.hover()
+    tab.wait_for_timeout(800)
+    check("Home page: the case-study links draw their underline on hover",
+          before.startswith("0% ") and sub.evaluate(style, "backgroundSize").startswith("100% "), f"{before} -> {sub.evaluate(style, 'backgroundSize')}")
+
+    tab.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+    links = tab.locator(".site-header .nav-link")
+    pill = "() => { const e = document.querySelector('.nav-pill'); return e && [e.classList.contains('is-on'), e.style.getPropertyValue('--pill-x')]; }"
+    links.nth(0).hover()
+    tab.wait_for_timeout(350)
+    first = tab.evaluate(pill)
+    links.nth(2).hover()
+    tab.wait_for_timeout(350)
+    second = tab.evaluate(pill)
+    tab.mouse.move(10, 400)
+    tab.wait_for_timeout(300)
+    gone = tab.evaluate(pill)
+    x = links.nth(2).evaluate("(a) => a.offsetLeft + 'px'")
+    check("Header: a pill glides to the link under the pointer, and goes when it leaves",
+          first and first[0] and second == [True, x] and gone and not gone[0], f"{first} {second} {gone}")
+
+    tab.goto(URL + "ai-grid-trader-case-study", wait_until="networkidle")
+    value = tab.locator(".cs-stat-value").first
+    small = float(value.evaluate(style, "scale"))
+    tab.locator(".cs-results-strip").scroll_into_view_if_needed()
+    tab.wait_for_timeout(1400)
+    check("Case study: the headline numbers pop in with their cards",
+          small < 1 and value.evaluate(style, "scale") in ("1", "none"), f"{small} -> {value.evaluate(style, 'scale')}")
+    context.close()
+
+    calm = browser.new_context(service_workers="block", reduced_motion="reduce", **ctx).new_page()
+    calm.goto(URL, wait_until="networkidle")
+    check("Reduced motion: titles sharp, no header pill",
+          calm.locator("#writing .section-title-v2").evaluate(style, "filter") == "none" and calm.locator(".nav-pill").count() == 0)
     calm.context.close()
 
 

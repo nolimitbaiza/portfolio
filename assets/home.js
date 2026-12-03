@@ -131,6 +131,35 @@
     });
   }
 
+  // ------------------------------------------------------------------ 5a. Header pill
+  // Mouse/trackpad only: one soft pill slides between the nav links under the pointer (home.css).
+  // It appears in place on the first link pointed at, then glides from link to link.
+  if (finePointer.matches && !reduceMotion.matches) {
+    document.querySelectorAll(".site-header nav").forEach((nav) => {
+      if (nav.querySelectorAll(".nav-link").length < 2) return;
+      const pill = document.createElement("span");
+      pill.className = "nav-pill";
+      pill.setAttribute("aria-hidden", "true");
+      nav.prepend(pill);
+      nav.classList.add("has-pill");
+      const show = (link) => {
+        const first = !pill.classList.contains("is-on");
+        if (first) pill.classList.add("is-jump");
+        pill.style.setProperty("--pill-x", link.offsetLeft + "px");
+        pill.style.setProperty("--pill-w", link.offsetWidth + "px");
+        if (first) { void pill.offsetWidth; pill.classList.remove("is-jump"); }
+        pill.classList.add("is-on");
+      };
+      // The gaps between links keep the pill where it is; anything else in the nav (the résumé) hides it.
+      nav.addEventListener("pointerover", (e) => {
+        const link = e.target.closest(".nav-link");
+        if (link) show(link);
+        else if (e.target !== nav) pill.classList.remove("is-on");
+      });
+      nav.addEventListener("pointerleave", () => pill.classList.remove("is-on"));
+    });
+  }
+
   // ------------------------------------------------------------------ 5b. Demo loops on the project cards
   // A silent walkthrough (AI Grid Trader's presenter mode, Pitwall's tour) replaces the screenshots
   // on wider screens. It loads nothing until the card is near the screen, plays only while in view,

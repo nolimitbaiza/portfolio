@@ -809,6 +809,64 @@ body { font-family: var(--font-sans); font-optical-sizing: auto; }
 }
 @keyframes media-settle { from { scale: 1.07; } to { scale: 1; } }
 
+/* ---------- Motion details ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  /* Section headings settle: as their block fades up, the title comes into focus from a soft blur. (Not
+     letter spacing, which looked right but re-wrapped some titles halfway; a blur never moves the text.) */
+  .reveal-on [data-reveal] .section-title-v2 {
+    filter: blur(6px);
+    transition: filter 900ms var(--ease-out);
+    transition-delay: calc(var(--i, 0) * 90ms + 60ms);
+  }
+  .reveal-on [data-reveal].is-visible .section-title-v2 { filter: none; }
+
+  /* Case-study headline numbers pop in with their card: a touch small, then a slight overshoot. */
+  .reveal-on .cs-stat[data-reveal] .cs-stat-value {
+    transform-origin: 0 100%; scale: 0.86;
+    transition: scale 650ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    transition-delay: calc(var(--i, 0) * 90ms + 140ms);
+  }
+  .reveal-on .cs-stat[data-reveal].is-visible .cs-stat-value { scale: 1; }
+}
+@media print {
+  .section-title-v2 { filter: none !important; }
+  .cs-stat-value { scale: 1 !important; }
+}
+
+/* Header: one soft pill slides between the links under the pointer (home.js adds it for mouse and trackpad;
+   touch screens and reduced motion keep the plain links). It takes over the hover underline; the current
+   section keeps its underline. */
+.site-header nav.has-pill { position: relative; isolation: isolate; }
+.nav-pill {
+  position: absolute; z-index: -1; left: 0; top: 50%; height: 34px; width: var(--pill-w, 0);
+  translate: var(--pill-x, 0) -50%; border-radius: 999px; pointer-events: none;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  opacity: 0; transition: opacity var(--dur-fast) linear, translate 280ms var(--ease-out), width 280ms var(--ease-out);
+}
+.nav-pill.is-on { opacity: 1; }
+.nav-pill.is-jump { transition: opacity var(--dur-fast) linear; }   /* first appearance: in place, no slide */
+.has-pill .nav-link:not([aria-current]):hover::after { transform: scaleX(0); }
+
+/* Case-study links draw their underline: an accent line sweeps in from the left over the quiet one (like the
+   contact email). On the home page's cards, and on the "Read the case study" card at the top of the demo. */
+.project-sub {
+  text-decoration: none;
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 calc(50% + 0.8em) / 0% 1.5px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 calc(50% + 0.8em) / 100% 1.5px no-repeat;
+  transition: color var(--dur-fast) linear, background-size var(--dur) var(--ease-out);
+}
+.project-sub:hover { background-size: 100% 1.5px, 100% 1.5px; }
+.case-card-cta {
+  padding-bottom: 2px;
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0% 1.5px no-repeat;
+  transition: background-size var(--dur) var(--ease-out);
+}
+@media (hover: hover) { .case-card:hover .case-card-cta { background-size: calc(100% - 22px) 1.5px; } }   /* the text, not the arrow */
+
+/* Project facts count up like the hero's numbers (home.js, data-count). */
+.project-meta .count { display: inline-block; }
+
 /* Printing (or "Save as PDF") never scrolls, so show every section and skip the motion. */
 @media print {
   .reveal-on [data-reveal], .hero [data-enter], .cs-hero [data-enter], .demo-page [data-enter] { opacity: 1 !important; transform: none !important; animation: none !important; transition: none !important; }
